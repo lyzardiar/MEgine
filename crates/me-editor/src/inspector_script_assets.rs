@@ -139,12 +139,9 @@ fn create_file(state: &EditorState, attach: bool, language: Language) -> std::io
 
 pub(crate) fn locate(state: &mut EditorState, relative: &str) -> bool {
     let Some(path) = safe_asset(state, relative) else { return false };
-    let Some(parent) = path.parent() else { return false };
-    state.open_dock_panel("project", "Project", &["console", "profiler"]);
-    state.project_search.clear();
-    state.project_type_filter = crate::state::AssetTypeFilter::All;
-    state.open_folder(parent.to_owned());
-    crate::control_actions::inspect_asset(state, path);
+    if path.parent().is_none() { return false; }
+    crate::control_actions::inspect_asset(state, path.clone());
+    crate::inspector_pro::ping::ping_project_asset(state, &path, None, true);
     state.script_ui.project_reveal.set(true);
     state.focus_panel = FocusPanel::Project;
     true

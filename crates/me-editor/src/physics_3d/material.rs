@@ -27,6 +27,10 @@ pub(super) fn build(tree: &mut UiTree, form: &Form<'_>, panel: UiNodeId, entity:
     let picker = crate::insp_widgets::picker_field(tree, state, PICK, None, label, page.is_some());
     if !enabled { super::make_readonly(tree, picker); }
     tree.add_child(row, picker);
+    let has_mat_path = binding.is_some_and(|m| !m.path.trim().is_empty());
+    let ping = crate::insp_widgets::ping_icon_btn(tree, state, "Btn_Col3dMaterialPing", has_mat_path,
+        if has_mat_path { "Locate Physics Material in Project" } else { "No physics material assigned" });
+    tree.add_child(row, ping);
     if let Some(binding) = binding {
         if let Some(value) = binding.effective() {
             form.message(tree, panel, "Col3dMaterialInfo",

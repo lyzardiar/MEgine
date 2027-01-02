@@ -7,7 +7,7 @@
 //! 4. Bottom `PREVIEW` drawer: `[Mesh | Material]` mode toggle + `[Lit | Shaded wire | Wireframe | Normals | Albedo] + orbit reset` + LMB 360° orbit
 //!    + Unity footer status strip (`Vertices · Triangles · Submesh · VRAM · Bounds`).
 
-use crate::insp_widgets::{checkbox_row, color_swatch_btn, component_header, component_header_checkable, inspector_slider, picker_field, prop_row, section_body};
+use crate::insp_widgets::{checkbox_row, color_swatch_btn, component_header, component_header_checkable, inspector_slider, picker_field, ping_icon_btn, prop_row, section_body};
 use crate::{asset_db::{MaterialMap, MaterialMapUi}, inspector_style as style, kit};
 use crate::state::{EditorState, OpenMenu, PreviewMode};
 use crate::theme_ext::{hex, pk};
@@ -92,13 +92,20 @@ pub fn build_unity_mesh_sections(
         let sec = section_body(tree, "InspMeshFilterBody");
         tree.add_child(content, sec);
         let r = prop_row(tree, sec, "MeshRow", "Mesh");
-        let compact = crate::insp_widgets::inspector_available_width(tree, content) < 300.0;
+        let avail_w = crate::insp_widgets::inspector_available_width(tree, content);
+        let compact = avail_w < 300.0;
         let short = meta.as_ref().filter(|m| compact && source_path.is_none() && m.is_builtin && m.vertex_count > 0);
         let f = picker_field(tree, state, "InspMeshField", Some((ic::HEXAGON, pk::IC_MESH)),
             short.map_or(&mesh_badge, |m| m.name.as_str()),
             state.open_menu == OpenMenu::MeshPick && state.component_search.model_anchor.is_none());
         if short.is_some() { tree.get_mut(f).unwrap().accessible_label = Some(mesh_badge); }
         tree.add_child(r, f);
+        let has_project_mesh = source.is_some_and(|(guid, p)| guid.is_some_and(|g| !g.is_zero()) || !p.trim().is_empty());
+        if has_project_mesh || avail_w >= 326.0 {
+            let mesh_ping = ping_icon_btn(tree, state, "MeshPingAssetBtn", has_project_mesh,
+                if has_project_mesh { "Locate Mesh in Project" } else { "Built-in Mesh (no project file)" });
+            tree.add_child(r, mesh_ping);
+        }
 
         if !unassigned { mesh_statistics(tree, state, sec, meta.as_ref()); }
     }
@@ -116,26 +123,46 @@ pub fn build_unity_mesh_sections(
             let mr_row = crate::insp_widgets::property_rows(tree, sec, "MrMatElem0", "Element 0", 168.0, 4.0).1;
             let mat_label = bound_material_label(app, e, mr);
             let picker = picker_field(tree, state, "MaterialPickBtn", Some((ic::CIRCLE, pk::IC_MESH)), &mat_label, state.open_menu == OpenMenu::MaterialPick);
+            let has_project_mat = app.world.get::<me_scene::MeshSurfaceShaderRef>(e).is_some_and(|r| {
+                let p = r.path.to_ascii_lowercase();
+                p.ends_with(".mmat.ron") || p.ends_with(".mmat") || p.ends_with(".mat.ron")
+            });
+            let avail_w = crate::insp_widgets::inspector_available_width(tree, sec);
+            let mat_ping_tip = if has_project_mat { "Locate Material in Project" } else { "Inline material — click Save As to create a project asset" };
             let save_btn = kit::text_btn(tree, state, "SaveMatAssetBtn", None, "Save As", false, 22.0, true, false,
                 if state.is_playing { pk::MUTED } else { pk::TEXT });
             if state.is_playing { tree.get_mut(save_btn).unwrap().kind = WidgetKind::Panel; }
             tree.add_child(mr_row, picker);
+            if avail_w >= 240.0 {
+                let mat_ping = ping_icon_btn(tree, state, "MatPingAssetBtn", has_project_mat, mat_ping_tip);
+                tree.add_child(mr_row, mat_ping);
+            }
             tree.add_child(mr_row, save_btn);
             let drop_id = crate::asset_db::typed_material::drop_name(e);
-            let dragging_mat = crate::controls::material_drop::is_material_drag(state);
-            let drop_chip = tree.spawn(drop_id.clone(), WidgetKind::Panel, UiStyle {
-                direction: FlexDir::Row, height: Some(20.0), pad: Some([6.0, 0.0, 6.0, 0.0]),
+            let mat_drag = crate::controls::material_drop::is_material_drag(state);
+            let drop_chip = tree.spawn(drop_id, WidgetKind::Label {
+                text: "Drop .mmat or .mmat.ron here".into(),
+                font_size: 10.5,
+            }, UiStyle {
+                height: Some(20.0), pad: Some([6.0, 0.0, 6.0, 0.0]),
                 corner_radius: 2.0, border_width: 1.0, flex_shrink: 0.0,
-                border_color: if dragging_mat { pk::ACCENT } else { style::EDGE },
-                fill_color: style::INPUT, align_items: Some(Align::Center), justify: Some(Align::Center),
+                border_color: if mat_drag { pk::ACCENT } else { style::OUTLINE },
+                fill_color: style::INPUT,
+                text_color: if mat_drag { pk::HI } else { pk::DIM },
+                font: FontKind::Sans, text_align: TextAlign::Center,
                 ..Default::default()
             });
             tree.get_mut(drop_chip).unwrap().accessible_label = Some("Drop a compatible .mmat.ron or .mmat file to apply material factors".into());
-            let mf = kit::text(tree, format!("{drop_id}::lbl"), "Drop .mmat or .mmat.ron here", 10.5,
-                if dragging_mat { pk::HI } else { pk::MUTED }, FontKind::Sans, None);
-            tree.get_mut(mf).unwrap().style.hit_test_transparent = true;
-            tree.add_child(drop_chip, mf);
-            tree.add_child(sec, drop_chip);
+            if avail_w < 240.0 && has_project_mat {
+                let drop_row = kit::row(tree, "MrMatDropRow", crate::insp_widgets::FIELD_H, 4.0, [0.0; 2]);
+                tree.set_style(drop_chip, UiStyle { flex_grow: 1.0, width: Some(0.0), ..tree.get(drop_chip).unwrap().style });
+                let mat_ping = ping_icon_btn(tree, state, "MatPingAssetBtn", true, mat_ping_tip);
+                tree.add_child(drop_row, drop_chip);
+                tree.add_child(drop_row, mat_ping);
+                tree.add_child(sec, drop_row);
+            } else {
+                tree.add_child(sec, drop_chip);
+            }
         }
 
         if crate::insp_widgets::section_fold(tree, state, sec, LIGHTING_GROUP, "Lighting & Shadows",
@@ -184,6 +211,15 @@ pub fn build_unity_mesh_sections(
         let field = picker_field(tree, state, "SurfaceShaderPickBtn", Some((ic::FILE_CODE_2, pk::IC_MESH)), value, state.open_menu == OpenMenu::SurfaceShaderPick);
         if !crate::inspector_actions::material::editable(state, app, e) { tree.get_mut(field).unwrap().kind = WidgetKind::Panel; }
         tree.add_child(row, field);
+        let has_shader_file = binding.is_some_and(|shader| {
+            let p = shader.path.trim();
+            let lower = p.to_ascii_lowercase();
+            let is_mat = lower.ends_with(".mmat.ron") || lower.ends_with(".mmat") || lower.ends_with(".mat.ron");
+            !is_mat && (shader.guid.is_some_and(|g| !g.is_zero()) || !p.is_empty())
+        });
+        let shader_ping = ping_icon_btn(tree, state, "SurfaceShaderPingBtn", has_shader_file,
+            if has_shader_file { "Locate Surface Shader in Project" } else { "No custom surface shader assigned" });
+        tree.add_child(row, shader_ping);
         shader_props::build_section(tree, app, state, sec, e);
     }
     crate::inspector_advanced_pbr::build(tree, app, state, content, e);
@@ -254,7 +290,7 @@ pub(crate) fn material_properties(tree: &mut UiTree, state: &EditorState, sec: U
     let inputs_open = !state.canvas_fields_folded.contains("MatSec_SurfaceInputs");
     if mat_sub_fold(tree, state, sec, "MatSec_SurfaceInputs", "Surface Inputs", inputs_open, None) {
         let base_value = texture_value(state, MaterialMap::Base, MaterialMap::Base.layer(mr), maps.and_then(|m| m.get_map(MaterialMap::Base)));
-        let base_row = crate::insp_widgets::property_rows(tree, sec, "AlbedoTexRow", "Base Map", 140.0, 4.0).1;
+        let base_row = crate::insp_widgets::property_rows(tree, sec, "AlbedoTexRow", "Base Map", 166.0, 4.0).1;
         let badge = tree.spawn("AlbedoTexRow::swatch", WidgetKind::Panel, UiStyle {
             width: Some(18.0), height: Some(18.0), corner_radius: 2.0, border_width: 1.0,
             border_color: style::OUTLINE, fill_color: [mr.base_color[0], mr.base_color[1], mr.base_color[2], 1.0],
@@ -263,6 +299,10 @@ pub(crate) fn material_properties(tree: &mut UiTree, state: &EditorState, sec: U
         tree.add_child(base_row, badge);
         let field = picker_field(tree, state, MaterialMap::Base.button(), Some((ic::IMAGE, pk::IC_IMAGE)), &base_value, state.open_menu == OpenMenu::TexturePick(MaterialMap::Base));
         tree.add_child(base_row, field);
+        let has_base = maps.is_some_and(|m| m.get_map(MaterialMap::Base).is_some());
+        let base_ping = ping_icon_btn(tree, state, "AlbedoTexPingBtn", has_base,
+            if has_base { "Locate Texture in Project" } else { "No project texture assigned" });
+        tree.add_child(base_row, base_ping);
         let sw = color_swatch_btn(tree, state, "OpenColor_Base", mr.base_color);
         tree.set_style(sw, UiStyle { width: Some(46.0), flex_grow: 0.0, flex_shrink: 0.0, ..tree.get(sw).unwrap().style });
         tree.add_child(base_row, sw);
@@ -446,10 +486,21 @@ pub(crate) fn texture_value(state: &EditorState, map: MaterialMap, layer: u32, r
 }
 
 fn texture_row(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, mr: &MeshRenderer, maps: Option<&me_scene::MaterialMaps>, map: MaterialMap, row: &str, label: &str) {
-    let value = texture_value(state, map, map.layer(mr), maps.and_then(|maps| maps.get_map(map)));
-    let row = crate::insp_widgets::property_rows(tree, parent, row, label, 125.0, 4.0).1;
+    let reference = maps.and_then(|maps| maps.get_map(map));
+    let value = texture_value(state, map, map.layer(mr), reference);
+    let row = crate::insp_widgets::property_rows(tree, parent, row, label, 151.0, 4.0).1;
     let field = picker_field(tree, state, map.button(), Some((ic::IMAGE, pk::IC_IMAGE)), &value, state.open_menu == OpenMenu::TexturePick(map));
     tree.add_child(row, field);
+    let ping_id = match map {
+        MaterialMap::Base => "AlbedoTexPingBtn",
+        MaterialMap::Orm => "OrmTexPingBtn",
+        MaterialMap::Normal => "NormalTexPingBtn",
+        MaterialMap::Emission => "EmissionTexPingBtn",
+    };
+    let has_tex = reference.is_some();
+    let ping = ping_icon_btn(tree, state, ping_id, has_tex,
+        if has_tex { "Locate Texture in Project" } else { "No project texture assigned" });
+    tree.add_child(row, ping);
 }
 
 pub(crate) fn uv_pair_row(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, prefix: &str, label: &str, v: [Option<f32>; 2]) {

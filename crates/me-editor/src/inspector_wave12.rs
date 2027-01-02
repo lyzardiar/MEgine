@@ -73,13 +73,19 @@ fn build_bt_agent(
     checkbox_row(tree, sec, "W12BtEnabledToggle", "Enabled", bt.enabled);
     slider_row(tree, state, sec, "W12BtTickInterval", "Tick Interval", bt.tick_interval_secs, 0.0, 0.5);
 
-    let asset_lbl = if bt.asset_path.is_empty() {
-        "Asset: (inline preset)".to_string()
-    } else {
+    let has_asset = !bt.asset_path.trim().is_empty();
+    let asset_lbl = if has_asset {
         format!("Asset: {}", bt.asset_path)
+    } else {
+        "Asset: (inline preset)".to_string()
     };
-    let info = kit::text(tree, "W12BtAssetInfo", &asset_lbl, 10.5, pk::MUTED, FontKind::Mono, None);
-    tree.add_child(sec, info);
+    let asset_row = kit::row(tree, "W12BtAssetRow", crate::insp_widgets::FIELD_H, 4.0, [0.0; 2]);
+    let info = kit::text_grow(tree, "W12BtAssetInfo", &asset_lbl, 10.5, pk::MUTED, FontKind::Mono);
+    let ping = crate::insp_widgets::ping_icon_btn(tree, state, "Btn_W12BtPingAsset", has_asset,
+        if has_asset { "Locate Behavior Tree Asset in Project" } else { "Inline preset (no project asset)" });
+    tree.add_child(asset_row, info);
+    tree.add_child(asset_row, ping);
+    tree.add_child(sec, asset_row);
 
     let presets = kit::row(tree, "W12BtPresetsRow", 24.0, 4.0, [0.0; 2]);
     for (id, label, color) in [

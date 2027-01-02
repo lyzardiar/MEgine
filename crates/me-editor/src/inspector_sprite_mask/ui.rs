@@ -55,11 +55,20 @@ pub(crate) fn interaction(tree: &mut UiTree, state: &EditorState, body: UiNodeId
 
 fn source(tree: &mut UiTree, state: &EditorState, body: UiNodeId, mask: &SpriteMask2D, editable: bool, wrap: f32) {
     let reference = mask.reference();
-    if reference.is_empty() { pick(tree, state, body, SOURCE, "Source", "None", None, editable); return; }
+    if reference.is_empty() {
+        let row = pick(tree, state, body, SOURCE, "Source", "None", None, editable);
+        let ping = widgets::ping_icon_btn(tree, state, "SpriteMaskPingBtn", false, "No sprite assigned");
+        tree.add_child(row, ping);
+        return;
+    }
     let hint = crate::canvas_preview::sprite_reference_label(mask.sprite_guid, &mask.sprite_path);
     let feedback = state.sprite_mask_samples.feedback(&reference);
     if matches!(feedback, SpriteMaskSamplingFeedback::Missing(_)) {
-        pick(tree, state, body, SOURCE, "Source", "Rebind Sprite…", Some((ic::CIRCLE_X, pk::ERR)), editable);
+        let row = pick(tree, state, body, SOURCE, "Source", "Rebind Sprite…", Some((ic::CIRCLE_X, pk::ERR)), editable);
+        let has_ref = mask.sprite_guid.is_some_and(|g| !g.is_zero()) || !mask.sprite_path.trim().is_empty();
+        let ping = widgets::ping_icon_btn(tree, state, "SpriteMaskPingBtn", has_ref,
+            if has_ref { "Locate Sprite in Project" } else { "Missing sprite asset" });
+        tree.add_child(row, ping);
         wrapped_label(tree, body, "SpriteMask2D_SourceStatus", &format!("Missing Sprite Slice #{} ({hint})", mask.sprite_slice_id), pk::ERR, wrap);
         return;
     }
@@ -67,7 +76,9 @@ fn source(tree: &mut UiTree, state: &EditorState, body: UiNodeId, mask: &SpriteM
         let name = std::path::Path::new(&hint).file_name().unwrap_or_default().to_string_lossy();
         format!("{name} #{}", mask.sprite_slice_id)
     });
-    pick(tree, state, body, SOURCE, "Source", &caption, None, editable);
+    let row = pick(tree, state, body, SOURCE, "Source", &caption, None, editable);
+    let ping = widgets::ping_icon_btn(tree, state, "SpriteMaskPingBtn", true, "Locate Sprite in Project");
+    tree.add_child(row, ping);
     let (status, color) = match feedback {
         SpriteMaskSamplingFeedback::Resolved { sampling: SpriteSampling::Atlas(_), .. } => ("Atlas".into(), pk::MUTED),
         SpriteMaskSamplingFeedback::Resolved { sampling: SpriteSampling::Source { .. }, .. } => ("Source texture".into(), pk::MUTED),
@@ -96,12 +107,14 @@ fn gate(tree: &mut UiTree, control: UiNodeId, editable: bool) {
     }
 }
 
-fn pick(tree: &mut UiTree, state: &EditorState, body: UiNodeId, id: &str, title: &str, caption: &str, lead: Option<(char, [f32; 4])>, editable: bool) {
+#[allow(clippy::too_many_arguments)]
+fn pick(tree: &mut UiTree, state: &EditorState, body: UiNodeId, id: &str, title: &str, caption: &str, lead: Option<(char, [f32; 4])>, editable: bool) -> UiNodeId {
     let row = property_row(tree, body, &format!("{id}Row"), title);
     let control = widgets::picker_field(tree, state, id, lead, caption, picker_active(state, id));
     tree.get_mut(control).unwrap().style.clip_children = true;
     gate(tree, control, editable);
     tree.add_child(row, control);
+    row
 }
 
 fn number(tree: &mut UiTree, state: &EditorState, row: UiNodeId, owner: Entity, id: &str, value: &str, editable: bool) -> UiNodeId {

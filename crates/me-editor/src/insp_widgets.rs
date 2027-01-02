@@ -294,7 +294,48 @@ fn is_object_picker(id: &str) -> bool {
         "InspMeshField" | "MaterialPickBtn" | "UiImgSpritePickBtn" | "SpriteAssetPickBtn"
             | "AlbedoTexPickBtn" | "OrmTexPickBtn" | "NormalTexPickBtn" | "EmissionTexPickBtn"
             | "AudioClipPickBtn" | "Slot_Skin3dModel"
+            | "SurfaceShaderPickBtn" | "Particle3DMesh" | "Particle3DTexture"
+            | "Btn_Col3dMaterialPick" | "RawImageTexturePick"
+            | "Slot_Skin2dRig" | "Slot_Anim2dClip" | "Slot_Anim2dController"
+            | "UiTextFontPickBtn"
     ) || id.ends_with("AssetPickBtn") || id.ends_with("TexPickBtn") || id.ends_with("SpritePickBtn")
+}
+
+pub(crate) fn ping_icon_btn(tree: &mut UiTree, state: &EditorState, id: &str, enabled: bool, tooltip: &str) -> UiNodeId {
+    let hovered = enabled && state.hovered == id;
+    let pressed = enabled && state.inspector_pro.pressed_node.as_deref() == Some(id);
+    let (kind, fill_color, border_color, icon_color) = if enabled {
+        (
+            WidgetKind::Button { label: String::new(), hovered, pressed },
+            if pressed { darken_rgb(style::INPUT, 0.86) } else if hovered { style::HEADER_HOVER } else { style::INPUT },
+            if hovered || pressed { pk::ACCENT } else { style::OUTLINE },
+            if hovered { pk::HI } else { pk::TEXT },
+        )
+    } else {
+        (WidgetKind::Panel, style::INPUT, style::EDGE, pk::DIM)
+    };
+    let btn = tree.spawn(
+        id,
+        kind,
+        UiStyle {
+            width: Some(22.0),
+            height: Some(FIELD_H),
+            corner_radius: 2.0,
+            border_width: 1.0,
+            border_color,
+            fill_color,
+            align_items: Some(Align::Center),
+            justify: Some(Align::Center),
+            flex_shrink: 0.0,
+            ..Default::default()
+        },
+    );
+    tree.get_mut(btn).unwrap().accessible_label = Some(tooltip.into());
+    let icn = kit::icon(tree, format!("{id}::ic"), ic::LOCATE_FIXED, 12.5, icon_color);
+    tree.get_mut(icn).unwrap().style.hit_test_transparent = true;
+    tree.add_child(btn, icn);
+    tree.set_tooltip(btn, tooltip);
+    btn
 }
 
 pub fn picker_field(tree: &mut UiTree, state: &EditorState, id: &str, lead: Option<(char, [f32; 4])>, value: &str, open: bool) -> UiNodeId {
@@ -610,6 +651,8 @@ pub(crate) fn shared_tab_control(id: &str) -> bool {
             | "Fold_MeshFilter" | "Fold_Mesh" | "Fold_Material" | "Fold_DirLight" | "Fold_PointLight" | "Fold_SpotLight"
             | "Fold_Camera" | "Fold_Animator" | "Fold_Timeline" | "Fold_Sprite" | "SpriteEnableToggle"
             | "SpriteAssetPickBtn" | "SpritePingAssetBtn" | "OpenColor_Sprite" | "SpriteFlipXToggle" | "SpriteFlipYToggle"
+            | "MeshPingAssetBtn" | "MatPingAssetBtn" | "SurfaceShaderPingBtn"
+            | "AlbedoTexPingBtn" | "NormalTexPingBtn" | "OrmTexPingBtn" | "EmissionTexPingBtn"
             | "SortingLayerPickBtn" | "CanvasEdit_OrderInLayer" | "OrderDecBtn" | "OrderIncBtn" | "Particle2DFoldComponent"
             | crate::inspector_image_fill::native_size::BUTTON)
 }

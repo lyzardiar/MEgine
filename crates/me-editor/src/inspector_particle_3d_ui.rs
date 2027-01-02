@@ -140,11 +140,16 @@ fn build_advanced(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiN
         match key {
             "Mesh" => {
                 let row = form.row(advanced::MESH, "Model", false);
-                let name = advanced::agreed(&values, |value| (value.mesh_guid, value.mesh_path.clone())).map(|(guid, path)| {
+                let mesh_ref = advanced::agreed(&values, |value| (value.mesh_guid, value.mesh_path.clone()));
+                let has_mesh_asset = mesh_ref.as_ref().is_some_and(|(guid, path)| guid.is_some() || !path.trim().is_empty());
+                let name = mesh_ref.map(|(guid, path)| {
                     if guid.is_none() && path.is_empty() { "None (Emitter Shape)".into() }
                     else { crate::canvas_preview::sprite_reference_label(guid, &path) }
                 }).unwrap_or_else(|| "—".into());
                 form.pick(row, advanced::MESH, &name, Some((ic::HEXAGON, pk::IC_MESH)));
+                let mesh_ping = crate::insp_widgets::ping_icon_btn(form.tree, form.state, "Particle3DLocateMesh", has_mesh_asset,
+                    if has_mesh_asset { "Locate Mesh in Project" } else { "No project mesh assigned" });
+                form.tree.add_child(row, mesh_ping);
                 form.toggle(advanced::DRAW_MESH, "Render Mesh", advanced::agreed(&values, |value| value.render_mesh));
                 if let Some(reason) = mesh_problem { note(form.tree, body, "Particle3DMesh::warning", reason, form.width, pk::WARN, true); }
             }
@@ -273,6 +278,10 @@ impl Form<'_> {
                 let row = self.row(&id, &format!("Frame {index}"), false);
                 let reference = me_render::sprite_assets::SpriteReference { guid: frame.sprite_guid, path: frame.sprite_path.clone(), slice_id: frame.sprite_slice_id };
                 self.pick(row, &id, &super::texture_name(&reference), None);
+                let has_frame_sprite = !reference.is_empty();
+                let ping = crate::insp_widgets::ping_icon_btn(self.tree, self.state, &format!("Particle3DFlipbookPing_{index}"), has_frame_sprite,
+                    if has_frame_sprite { "Locate Sprite in Project" } else { "No sprite assigned" });
+                self.tree.add_child(row, ping);
                 button(self.tree, self.state, row, &format!("{}{index}", advanced::DELETE_FRAME), "Remove", self.editable);
             }
         } else {

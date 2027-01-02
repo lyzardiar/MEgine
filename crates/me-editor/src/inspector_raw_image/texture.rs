@@ -105,11 +105,8 @@ pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
         LOCATE => {
             if let Some(texture) = common(state, app)
                 && let Ok(index) = ColorTextureIndex::scan(&state.project_root)
-                && let Ok(source) = index.resolve(texture.guid, &texture.path)
-                && let Some(parent) = source.path.parent() {
-                state.open_folder(parent.to_owned());
-                state.selected_asset = Some(source.path.clone());
-                state.focus_panel = FocusPanel::Project;
+                && let Ok(source) = index.resolve(texture.guid, &texture.path) {
+                crate::inspector_pro::ping::ping_project_asset(state, &source.path, None, true);
             }
         }
         CLEAR => { state.close_menus(); clear(state, app); }

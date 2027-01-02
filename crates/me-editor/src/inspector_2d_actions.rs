@@ -335,12 +335,8 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         let reference = if name == "SpritePingAssetBtn" {
             app.world.get::<SpriteRenderer>(entity).map(|sprite| (sprite.sprite_guid, sprite.sprite_path.as_str(), sprite.sprite_slice_id))
         } else { app.world.get::<UiImage>(entity).map(|image| (image.sprite_guid, image.sprite_path.as_str(), image.sprite_slice_id)) };
-        if let Some((guid, path, slice)) = reference && let Some(source) = crate::canvas_preview::resolve_sprite_source(state, guid, path)
-            && let Some(dir) = source.parent() {
-            state.open_folder(dir.to_owned());
-            state.selected_asset = Some(source);
-            state.project_sprite_slice = slice;
-            state.focus_panel = FocusPanel::Project;
+        if let Some((guid, path, slice)) = reference && let Some(source) = crate::canvas_preview::resolve_sprite_source(state, guid, path) {
+            crate::inspector_pro::ping::ping_project_asset(state, &source, (slice > 0).then_some(slice), true);
         }
         return true;
     }

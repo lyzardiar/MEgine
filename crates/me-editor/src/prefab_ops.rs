@@ -252,6 +252,12 @@ fn select_asset_path(state: &mut EditorState, path: PathBuf) {
     state.project_sprite_slice = 0;
     state.script_ui.project_reveal.set(true);
     state.prefab_ui.ping = Some((path.clone(), Instant::now()));
+    state.inspector_pro.project_ping = Some(crate::inspector_pro::state_ext::ProjectPing {
+        path: path.clone(),
+        slice_id: None,
+        started_at: Instant::now(),
+        pending_scroll: std::cell::Cell::new(true),
+    });
     state.selected_asset = Some(path);
     state.fold_assets = false;
     if state.dock.maximized.is_none() && !state.dock.is_tab_active("project") {

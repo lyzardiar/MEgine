@@ -221,9 +221,11 @@ fn ping(state: &mut EditorState, app: &mut App, clip: &Clip) {
     let actual = host(app).and_then(|host| host.resolve(app, &state.project_root, *guid));
     let absolute = actual.unwrap_or_else(|| state.project_root.join(path));
     if absolute.is_file() {
-        if let Some(folder) = absolute.parent().filter(|folder| folder.starts_with(&state.assets_root)) { state.open_folder(folder.to_owned()); }
-        crate::control_actions::click_asset(state, absolute, false, false, app, None);
-        state.focus_panel = FocusPanel::Project;
+        crate::control_actions::click_asset(state, absolute.clone(), false, false, app, None);
+        if state.audio.deferred.is_none() {
+            crate::inspector_pro::ping::ping_project_asset(state, &absolute, None, false);
+            state.focus_panel = FocusPanel::Project;
+        }
     } else if let Some(folder) = absolute.ancestors().skip(1).find(|folder| folder.is_dir() && folder.starts_with(&state.assets_root)) {
         crate::control_actions::click_asset(state, folder.to_owned(), true, false, app, None);
         state.focus_panel = FocusPanel::Project;

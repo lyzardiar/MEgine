@@ -1,7 +1,7 @@
 //! Multi-channel controls for `DecalProjector` Inspector (Blend Mode, Channel Mask,
 //! Normal/ORM paths, Normal Strength, Roughness, Metallic).
 
-use crate::insp_widgets::{checkbox_row, prop_row, slider_row};
+use crate::insp_widgets::{checkbox_row, ping_icon_btn, prop_row, slider_row};
 use crate::kit;
 use crate::state::EditorState;
 use crate::theme_ext::pk;
@@ -56,6 +56,7 @@ pub(crate) fn map_text(path: &str, layer: u32) -> String {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn path_row(
     tree: &mut UiTree,
     state: &EditorState,
@@ -65,13 +66,18 @@ fn path_row(
     value_name: &str,
     path: &str,
     layer: u32,
+    ping_id: &str,
     clear_id: &str,
 ) {
     let row = prop_row(tree, body, row_name, label);
     let text = map_text(path, layer);
     let lbl = kit::text_grow(tree, value_name, &text, 11.5, pk::MUTED, FontKind::Sans);
     tree.add_child(row, lbl);
-    if !path.trim().is_empty() {
+    let has_path = !path.trim().is_empty();
+    let ping = ping_icon_btn(tree, state, ping_id, has_path,
+        if has_path { "Locate Texture in Project" } else { "No project texture assigned" });
+    tree.add_child(row, ping);
+    if has_path {
         let clear = kit::icon_btn(tree, state, clear_id, ic::X, 20.0, 11.0, false, pk::MUTED);
         tree.add_child(row, clear);
     }
@@ -99,11 +105,11 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, body: UiNodeId, owne
 
     path_row(
         tree, state, body, "DecalNormalTexRow", "Normal Path", "DecalNormalTexValue",
-        &decal.normal_path, decal.normal_tex, &format!("DecalClearNormal@{bits}"),
+        &decal.normal_path, decal.normal_tex, "DecalNormalTexPingBtn", &format!("DecalClearNormal@{bits}"),
     );
     path_row(
         tree, state, body, "DecalOrmTexRow", "ORM Path", "DecalOrmTexValue",
-        &decal.orm_path, decal.orm_tex, &format!("DecalClearOrm@{bits}"),
+        &decal.orm_path, decal.orm_tex, "DecalOrmTexPingBtn", &format!("DecalClearOrm@{bits}"),
     );
 
     slider_row(

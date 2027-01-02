@@ -466,6 +466,12 @@ pub(crate) fn reveal(state: &mut EditorState, path: PathBuf) {
     state.project_search.clear();
     state.project_favorite = None;
     state.project_scroll = 0.0;
+    state.inspector_pro.project_ping = Some(crate::inspector_pro::state_ext::ProjectPing {
+        path: path.clone(),
+        slice_id: None,
+        started_at: std::time::Instant::now(),
+        pending_scroll: std::cell::Cell::new(true),
+    });
     *state.tile_palette.project_reveal.borrow_mut() = Some(path);
     state.project_type_filter = crate::state::AssetTypeFilter::All;
 }

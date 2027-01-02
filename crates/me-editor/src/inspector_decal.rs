@@ -1,6 +1,6 @@
 //! Inspector section for `DecalProjector` components (registered with 1 line in `inspector_panel.rs`).
 
-use crate::insp_widgets::{checkbox_row, component_header, parse_entity_suffix as parse_entity, prop_row, section_body, slider_row_editable as slider_row};
+use crate::insp_widgets::{checkbox_row, component_header, parse_entity_suffix as parse_entity, ping_icon_btn, prop_row, section_body, slider_row_editable as slider_row};
 use crate::kit;
 use crate::state::EditorState;
 use crate::theme_ext::pk;
@@ -54,7 +54,11 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     let tex_row = prop_row(tree, body, "DecalTexRow", "Albedo");
     let tex_lbl = kit::text_grow(tree, "DecalTexValue", &tex_text, 11.5, pk::MUTED, FontKind::Sans);
     tree.add_child(tex_row, tex_lbl);
-    if !decal.albedo_path.trim().is_empty() {
+    let has_albedo = !decal.albedo_path.trim().is_empty();
+    let ping = ping_icon_btn(tree, state, "DecalTexPingBtn", has_albedo,
+        if has_albedo { "Locate Albedo Texture in Project" } else { "No project texture assigned" });
+    tree.add_child(tex_row, ping);
+    if has_albedo {
         let clear = kit::icon_btn(tree, state, &format!("DecalClearAlbedo@{bits}"), ic::X, 20.0, 11.0, false, pk::MUTED);
         tree.add_child(tex_row, clear);
     }

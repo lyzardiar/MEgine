@@ -36,9 +36,14 @@ pub(crate) fn build(tree: &mut me_ui::UiTree, app: &App, state: &EditorState, pa
         crate::asset_db::typed_material::editor::preset_strip(tree, state, sec, "MatAssetPreset_", w);
         material_properties(tree, state, sec, &draft.preview(), Some(&draft.data.maps));
         let sr = crate::insp_widgets::prop_row(tree, sec, "SurfaceShaderRow", "Custom Surface Shader");
-        let sv = draft.data.surface_shader.as_deref().filter(|s| !s.is_empty()).unwrap_or("None");
+        let shader_path = draft.data.surface_shader.as_deref().filter(|s| !s.is_empty());
+        let sv = shader_path.unwrap_or("None");
         let sf = crate::insp_widgets::picker_field(tree, state, "SurfaceShaderPickBtn", Some((ic::FILE_CODE_2, pk::IC_MESH)), sv, state.open_menu == crate::state::OpenMenu::SurfaceShaderPick);
         tree.add_child(sr, sf);
+        let has_shader_file = shader_path.is_some_and(|s| !s.trim().is_empty());
+        let shader_ping = crate::insp_widgets::ping_icon_btn(tree, state, "SurfaceShaderPingBtn", has_shader_file,
+            if has_shader_file { "Locate Surface Shader in Project" } else { "No custom surface shader assigned" });
+        tree.add_child(sr, shader_ping);
         let adv_open = !state.canvas_fields_folded.contains("MatAssetAdvPbr");
         if crate::insp_widgets::section_fold(tree, state, sec, "MatAssetAdvPbr", "Advanced PBR", adv_open) {
             let pbr = draft.data.advanced.unwrap_or_default();

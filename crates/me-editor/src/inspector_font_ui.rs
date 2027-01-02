@@ -9,7 +9,7 @@ pub(crate) mod widgets;
 
 pub(crate) use input::{FocusRegistration, key, text, wheel};
 pub(crate) use picker::open as open_picker;
-use crate::{font_settings_ui, font_watcher::{self as bridge, FontRef, FontStack, MAX_FALLBACKS}, state::{EditorState, FocusPanel}, theme_ext::pk};
+use crate::{font_settings_ui, font_watcher::{self as bridge, FontRef, FontStack, MAX_FALLBACKS}, state::EditorState, theme_ext::pk};
 use me_app::App;
 use me_ecs::{Entity, ParentEntity};
 use me_scene::{CanvasBindingSlot, ContentSizeFitter, UiButton, UiDropdown, UiInputField, UiText};
@@ -230,9 +230,8 @@ pub(crate) fn locate(id: &str, state: &mut EditorState, app: &App, stack: &FontS
     if let Some(reference) = reference {
         let path = bridge::backend(app).and_then(|bridge| bridge.resolve(app, reference).ok()).map_or_else(|| reference.path.clone(), |font| font.reference.path);
         if let Ok(path) = me_project::contained_file(&state.project_root, std::path::Path::new(&path), "FontMissing") {
-            if let Some(parent) = path.parent() { state.open_folder(parent.to_owned()); }
-            state.focus_panel = FocusPanel::Project;
-            crate::control_actions::inspect_asset(state, path);
+            crate::control_actions::inspect_asset(state, path.clone());
+            crate::inspector_pro::ping::ping_project_asset(state, &path, None, true);
         }
     }
     true

@@ -23,7 +23,7 @@ pub(crate) fn label_width_for(width: f32, ratio: f32) -> f32 {
 }
 
 pub(crate) fn label_width(width: f32) -> f32 {
-    label_width_for(width, 0.40)
+    label_width_for(width, crate::inspector_pro::state_ext::DEFAULT_LABEL_SPLIT_RATIO)
 }
 
 pub(crate) fn slider_columns(width: f32, inner: f32, number: f32, overridden: bool) -> (f32, f32) {
@@ -71,7 +71,7 @@ pub(crate) fn slider_grab(tree: &UiTree, hit: UiNodeId, [x, y]: [f32; 2]) -> Opt
 
 #[cfg(test)]
 pub(crate) fn sections(tree: &mut UiTree, parent: UiNodeId, start: usize) {
-    sections_with_ratio(tree, parent, start, 0.40);
+    sections_with_ratio(tree, parent, start, crate::inspector_pro::state_ext::DEFAULT_LABEL_SPLIT_RATIO);
 }
 
 pub(crate) fn sections_with_ratio(tree: &mut UiTree, parent: UiNodeId, start: usize, ratio: f32) {

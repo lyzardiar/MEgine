@@ -71,10 +71,14 @@ pub(crate) fn build(form: &mut Form<'_>, kind: Control) -> bool {
             if problem.as_deref() == Some("Not Ready") && let Some(reference) = &reference {
                 form.caption(&format!("{field}::PendingReference"), &reference_label(form.state, reference, true), pk::MUTED);
             }
-            if problem.is_none() && let Some(reference) = reference.filter(|reference| reference.slice_id != 0) {
+            if problem.is_none() && let Some(reference) = reference.as_ref().filter(|reference| reference.slice_id != 0) {
                 let slice = kit::text(form.tree, format!("{field}::Slice"), &format!("#{}", reference.slice_id), 11.0, pk::MUTED, FontKind::Sans, None);
                 form.tree.add_child(row, slice);
             }
+            let has_sprite = reference.is_some();
+            let ping = crate::insp_widgets::ping_icon_btn(form.tree, form.state, &format!("SpriteSwapPing_{}_{i}", kind.key()), has_sprite,
+                if has_sprite { "Locate Sprite in Project" } else { "No sprite assigned" });
+            form.tree.add_child(row, ping);
             button(form, row, &id(kind, Field::Clear(i)), "×", false, editable && slot.is_some());
         }
     }

@@ -87,9 +87,13 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     tree.add_child(parent, sec);
 
     let path_row = prop_row(tree, sec, "TimelineAssetRow", "Asset Path");
-    let path_text = if director.asset_path.trim().is_empty() { "None" } else { director.asset_path.as_str() };
+    let has_asset = !director.asset_path.trim().is_empty();
+    let path_text = if has_asset { director.asset_path.as_str() } else { "None" };
     let path_lbl = kit::text_grow(tree, "TimelineAssetVal", path_text, 11.0, pk::HI, FontKind::Sans);
     tree.add_child(path_row, path_lbl);
+    let ping = crate::insp_widgets::ping_icon_btn(tree, state, "Btn_TimelinePingAsset", has_asset,
+        if has_asset { "Locate Timeline Asset in Project" } else { "No timeline asset assigned" });
+    tree.add_child(path_row, ping);
 
     checkbox_row(tree, sec, PLAY_ON_AWAKE_TOGGLE, "Play On Awake", director.play_on_awake);
     slider_row(tree, state, sec, SPEED_SLIDER, "Speed", director.speed.clamp(0.0, MAX_SPEED), 0.0, MAX_SPEED);

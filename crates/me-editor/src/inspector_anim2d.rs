@@ -478,12 +478,28 @@ fn line(tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, color: [f32; 
 
 fn reference_name(path: &str) -> &str { path.rsplit('/').next().filter(|name| !name.is_empty()).unwrap_or("Asset") }
 
-fn player_picker(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, label: &str, value: &str, open_button: Option<&str>) -> UiNodeId {
-    let controls = kit::measure(value, 12.0, FontKind::Sans).ceil() + 28.0 + open_button.map_or(0.0, |_| kit::text_btn_width("Open", false, false) + 4.0);
+#[allow(clippy::too_many_arguments)]
+fn player_picker(
+    tree: &mut UiTree,
+    state: &EditorState,
+    parent: UiNodeId,
+    id: &str,
+    label: &str,
+    value: &str,
+    ping_button: Option<(&str, bool, &str)>,
+    open_button: Option<&str>,
+) -> UiNodeId {
+    let controls = kit::measure(value, 12.0, FontKind::Sans).ceil() + 28.0
+        + ping_button.map_or(0.0, |_| 26.0)
+        + open_button.map_or(0.0, |_| kit::text_btn_width("Open", false, false) + 4.0);
     let (_, row) = widgets::property_rows(tree, parent, &format!("{id}Row"), label, controls, 4.0);
     let open = state.open_menu == crate::state::OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(id);
     let picker = widgets::picker_field(tree, state, id, None, value, open);
     tree.add_child(row, picker);
+    if let Some((ping_id, enabled, tip)) = ping_button {
+        let ping = widgets::ping_icon_btn(tree, state, ping_id, enabled, tip);
+        tree.add_child(row, ping);
+    }
     if let Some(button_id) = open_button { button(tree, state, row, button_id, "Open", pk::INFO); }
     picker
 }
@@ -505,15 +521,26 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     field(tree, state, speed, "Input_Anim2dSpeed", value_width.max(0.0), &player.speed.to_string());
     let (mode, asset) = match &player.driver {
         AnimationDriver2D::Unassigned => ("Unassigned", None),
-        AnimationDriver2D::Timeline(clip) => ("Timeline Clip", Some(("Slot_Anim2dClip", "Clip", clip.path.as_str(), state.anim2d.documents.contains_key(&clip.guid) && !state.anim2d.motion_missing, "Btn_Anim2dOpenClip"))),
-        AnimationDriver2D::Animator(ctrl) => ("Animator Controller", Some(("Slot_Anim2dController", "Controller", ctrl.path.as_str(), state.animator2d.docs.contains_key(&ctrl.guid) && !state.animator2d.missing, "Btn_Anim2dOpenController"))),
+        AnimationDriver2D::Timeline(clip) => ("Timeline Clip", Some(("Slot_Anim2dClip", "Clip", clip.guid, clip.path.as_str(), state.anim2d.documents.contains_key(&clip.guid) && !state.anim2d.motion_missing, "Btn_Anim2dOpenClip", "Btn_Anim2dPingClip", "Clip"))),
+        AnimationDriver2D::Animator(ctrl) => ("Animator Controller", Some(("Slot_Anim2dController", "Controller", ctrl.guid, ctrl.path.as_str(), state.animator2d.docs.contains_key(&ctrl.guid) && !state.animator2d.missing, "Btn_Anim2dOpenController", "Btn_Anim2dPingController", "Controller"))),
     };
-    player_picker(tree, state, body, "Seg_Anim2dDriver", "Driver", mode, None);
-    for (id, label) in [("Slot_Anim2dClip", "Clip"), ("Slot_Anim2dController", "Controller")] {
-        if asset.is_none_or(|(assigned, ..)| id != assigned) { player_picker(tree, state, body, id, label, "Unassigned", None); }
+    player_picker(tree, state, body, "Seg_Anim2dDriver", "Driver", mode, None, None);
+    for (id, label, ping_id, tip) in [
+        ("Slot_Anim2dClip", "Clip", "Btn_Anim2dPingClip", "No clip assigned"),
+        ("Slot_Anim2dController", "Controller", "Btn_Anim2dPingController", "No controller assigned"),
+    ] {
+        if asset.is_none_or(|(assigned, ..)| id != assigned) {
+            player_picker(tree, state, body, id, label, "Unassigned", Some((ping_id, false, tip)), None);
+        }
     }
-    if let Some((id, label, path, ok, open)) = asset {
-        let picker = player_picker(tree, state, body, id, label, if ok { reference_name(path) } else { "Relink Asset…" }, ok.then_some(open));
+    if let Some((id, label, guid, path, ok, open, ping_id, kind_lbl)) = asset {
+        let has_asset = !guid.is_zero() || !path.trim().is_empty();
+        let tip = if has_asset {
+            if kind_lbl == "Clip" { "Locate Clip in Project" } else { "Locate Controller in Project" }
+        } else {
+            "No asset assigned"
+        };
+        let picker = player_picker(tree, state, body, id, label, if ok { reference_name(path) } else { "Relink Asset…" }, Some((ping_id, has_asset, tip)), ok.then_some(open));
         if !ok {
             let style = &mut tree.get_mut(picker).unwrap().style;
             if style.border_color != pk::PINK { style.border_color = pk::ERR; }
@@ -533,7 +560,15 @@ pub(crate) fn asset(tree: &mut UiTree, state: &EditorState, path: &Path, width: 
 
 pub(crate) fn animator_state(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, motion: Option<&ClipRef>, width: f32) {
     let label = motion.map_or("Empty Pose".into(), |motion| short(reference_name(&motion.path), 26));
+    let has_motion = motion.is_some_and(|m| !m.guid.is_zero() || !m.path.trim().is_empty());
     line(tree, parent, "AnimSel::motion2d", "Motion (2D Clip)", CYAN);
-    button(tree, state, parent, "Slot_AnimStateMotion2D", &label, CYAN);
+    let row = kit::row(tree, "Slot_AnimStateMotion2DRow", widgets::FIELD_H, 4.0, [0.0; 2]);
+    let btn = button(tree, state, row, "Slot_AnimStateMotion2D", &label, CYAN);
+    let btn_style = tree.get(btn).unwrap().style;
+    tree.set_style(btn, UiStyle { width: Some(0.0), flex_grow: 1.0, height: Some(widgets::FIELD_H), ..btn_style });
+    let ping = widgets::ping_icon_btn(tree, state, "Btn_AnimStateMotion2DPing", has_motion,
+        if has_motion { "Locate Clip in Project" } else { "No 2D clip assigned" });
+    tree.add_child(row, ping);
+    tree.add_child(parent, row);
     events::animator_state(tree, state, parent, motion, width);
 }
