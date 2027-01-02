@@ -323,9 +323,21 @@ pub enum NetError {
     ReliableQueueFull { peer_id: NetPeerId },
 }
 
+const MAX_SCRATCH_RETAIN_BYTES: usize = 64 * 1024;
+
 thread_local! {
     static ENCODE_SCRATCH: std::cell::RefCell<Vec<u8>> =
         std::cell::RefCell::new(Vec::with_capacity(MAX_PACKET_BYTES));
+    static DECODE_SCRATCH: std::cell::RefCell<AlignedVec<16>> =
+        std::cell::RefCell::new(AlignedVec::with_capacity(MAX_PACKET_BYTES));
+}
+
+#[cfg(test)]
+pub(crate) fn decode_scratch_ptr_and_cap() -> (usize, usize) {
+    DECODE_SCRATCH.with(|cell| {
+        let buf = cell.borrow();
+        (buf.as_ptr() as usize, buf.capacity())
+    })
 }
 
 /// Serializes a packet using `rkyv` with an 8-byte magic header and 4-byte BLAKE3 tag.
@@ -353,7 +365,11 @@ pub fn encode_packet(packet: &NetPacket) -> Result<Vec<u8>, NetError> {
             out.extend_from_slice(&filled);
             Ok(out)
         };
-        *cell.borrow_mut() = filled;
+        *cell.borrow_mut() = if filled.capacity() > MAX_SCRATCH_RETAIN_BYTES {
+            Vec::with_capacity(MAX_PACKET_BYTES)
+        } else {
+            filled
+        };
         result
     })
 }
@@ -379,11 +395,19 @@ pub fn decode_packet(bytes: &[u8]) -> Result<NetPacket, NetError> {
     {
         return Err(NetError::ChecksumMismatch);
     }
-    // Copy into an aligned buffer because offset 12 is not 8-byte aligned for u64/i64 fields.
-    let mut aligned = AlignedVec::<16>::with_capacity(payload.len());
-    aligned.extend_from_slice(payload);
-    let packet = rkyv::from_bytes::<NetPacket, RkyvError>(&aligned)
-        .map_err(|err| NetError::Codec(err.to_string()))?;
+    // Copy into an aligned scratch buffer because offset 12 is not 8-byte aligned for u64/i64 fields.
+    let packet = DECODE_SCRATCH.with(|cell| {
+        let mut aligned = cell.borrow_mut();
+        if aligned.capacity() > MAX_SCRATCH_RETAIN_BYTES {
+            *aligned = AlignedVec::with_capacity(MAX_PACKET_BYTES);
+        }
+        aligned.clear();
+        aligned.extend_from_slice(payload);
+        let result = rkyv::from_bytes::<NetPacket, RkyvError>(&aligned)
+            .map_err(|err| NetError::Codec(err.to_string()));
+        aligned.clear();
+        result
+    })?;
     validate_packet(&packet)?;
     Ok(packet)
 }

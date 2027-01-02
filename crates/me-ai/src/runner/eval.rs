@@ -267,6 +267,9 @@ pub(super) fn eval_cooldown(
     let Some(child) = child else {
         return NodeStatus::Failure;
     };
+    if !duration_secs.is_finite() || duration_secs < 0.0 {
+        return NodeStatus::Failure;
+    }
     if let Some(last) = ctx.state.nodes[idx].last_cooldown_time
         && ctx.elapsed >= last
         && ctx.elapsed - last < duration_secs
@@ -292,7 +295,7 @@ pub(super) fn eval_timeout(
         return NodeStatus::Failure;
     };
     ctx.state.nodes[idx].timer += ctx.dt.max(0.0);
-    if max_secs <= 0.0 || ctx.state.nodes[idx].timer >= max_secs {
+    if !max_secs.is_finite() || max_secs <= 0.0 || ctx.state.nodes[idx].timer >= max_secs {
         ctx.state.clear_subtree(asset, child as usize, depth + 1);
         ctx.state.nodes[idx].timer = 0.0;
         return NodeStatus::Failure;

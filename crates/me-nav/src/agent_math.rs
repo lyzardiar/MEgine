@@ -125,6 +125,22 @@ pub fn step_nav_ground_with_configured_avoidance_3d(
     step_nav_ground(settings, step, waypoints, fixed_dt, entry_index, avoid, sample_ground)
 }
 
+/// Advances an agent using a prebuilt per-frame crowd spatial hash index for O(N) avoidance.
+pub fn step_nav_ground_with_crowd_index_3d(
+    settings: NavAgentMotionSettings3D,
+    step: NavAgentStep3D,
+    waypoints: &[Vec3],
+    fixed_dt: f32,
+    entry_index: Option<usize>,
+    crowd: Option<(NavAvoidanceParticipant3D, &[NavAvoidanceParticipant3D], &avoidance::NavCrowdIndex3D)>,
+    sample_ground: impl FnMut(Vec3, Option<u32>, bool) -> Option<(u32, f32)>,
+) -> NavAgentStep3D {
+    let avoid = crowd.map(|(agent, neighbors, index)| move |preferred: Vec2, dt| {
+        avoidance::velocity_indexed(agent, neighbors, index, preferred, preferred.length(), dt)
+    });
+    step_nav_ground(settings, step, waypoints, fixed_dt, entry_index, avoid, sample_ground)
+}
+
 fn step_nav_ground(
     settings: NavAgentMotionSettings3D,
     mut step: NavAgentStep3D,

@@ -17,9 +17,9 @@ mod source_hash;
 mod spatial;
 mod voxel;
 
-pub use agent_math::{AgentState, NavAgentMotionSettings3D, NavAgentStep3D, steer_nav_agent_link_3d, step_nav_agent_3d, step_nav_ground_3d, step_nav_ground_with_avoidance_3d, step_nav_ground_with_configured_avoidance_3d};
+pub use agent_math::{AgentState, NavAgentMotionSettings3D, NavAgentStep3D, steer_nav_agent_link_3d, step_nav_agent_3d, step_nav_ground_3d, step_nav_ground_with_avoidance_3d, step_nav_ground_with_configured_avoidance_3d, step_nav_ground_with_crowd_index_3d};
 pub use areas::{NAV_AREA_COUNT_3D, NavAreaFilter3D};
-pub use avoidance::{NavAvoidanceAgent3D, NavAvoidanceParticipant3D, NavAvoidanceSettings3D};
+pub use avoidance::{NavAvoidanceAgent3D, NavAvoidanceParticipant3D, NavAvoidanceSettings3D, NavCrowdIndex3D};
 pub use binary::*;
 pub use carve::{NavCarveObstacle3D, NavCarveSettings3D, NavCarveShape3D, NavMeshCarver3D, carve_baked_navmesh_3d};
 pub use polymesh::{BakedNavMesh3D, NavPoly3D};

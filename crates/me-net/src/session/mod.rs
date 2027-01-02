@@ -13,6 +13,8 @@ use crate::protocol::{NetError, NetPacket, NetPeerId, NetRpcMessage, encode_pack
 
 pub use client::{ClientEvent, NetClientConfig, NetClientSession};
 pub use server::{NetServerConfig, NetServerSession, ServerEvent};
+#[cfg(test)]
+pub(crate) use server::encode_snapshot_chunks;
 
 const MAX_RELIABLE_QUEUE: usize = 64;
 const RELIABLE_DEDUP_WINDOW: usize = 128;

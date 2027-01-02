@@ -112,6 +112,20 @@ impl<T: NetTransport> NetServerSession<T> {
         self.entity_owners.remove(&net_id);
     }
 
+    /// Removes ownership records for entities not present in `live_ids`.
+    pub fn prune_entity_owners(&mut self, live_ids: &[u64]) {
+        if live_ids.is_empty() {
+            self.entity_owners.clear();
+            return;
+        }
+        if live_ids.len() <= 16 {
+            self.entity_owners.retain(|id, _| live_ids.contains(&id.0));
+        } else {
+            let live: std::collections::HashSet<u64> = live_ids.iter().copied().collect();
+            self.entity_owners.retain(|id, _| live.contains(&id.0));
+        }
+    }
+
     pub fn send_rpc(&mut self, rpc: NetRpcMessage) -> Result<(), NetError> {
         self.send_rpc_filtered(rpc, None)
     }
@@ -157,15 +171,15 @@ impl<T: NetTransport> NetServerSession<T> {
         for state in states {
             self.entity_owners.insert(state.net_id, state.owner_peer);
         }
-        let mut targets_by_input: Vec<(u32, Vec<String>)> = Vec::new();
+        let mut targets_by_input: Vec<(u32, Vec<NetPeerId>)> = Vec::new();
         for peer in self.peers.values().filter(|p| p.connected) {
-            if let Some((_, addrs)) = targets_by_input
+            if let Some((_, peer_ids)) = targets_by_input
                 .iter_mut()
                 .find(|(last, _)| *last == peer.last_processed_input)
             {
-                addrs.push(peer.addr.clone());
+                peer_ids.push(peer.peer_id);
             } else {
-                targets_by_input.push((peer.last_processed_input, vec![peer.addr.clone()]));
+                targets_by_input.push((peer.last_processed_input, vec![peer.peer_id]));
             }
         }
         if targets_by_input.is_empty() {
@@ -173,12 +187,15 @@ impl<T: NetTransport> NetServerSession<T> {
         }
         let tick = self.server_tick;
         let chunk_ranges = plan_snapshot_chunks(states)?;
-        for (last_processed_input, addrs) in targets_by_input {
+        for (last_processed_input, peer_ids) in targets_by_input {
             let encoded_chunks = encode_snapshot_chunks(tick, last_processed_input, states, &chunk_ranges)?;
-            for addr in addrs {
+            for peer_id in peer_ids {
+                let Some(peer) = self.peers.get(&peer_id) else {
+                    continue;
+                };
                 for bytes in &encoded_chunks {
-                    if let Err(err) = self.transport.send(&addr, bytes) {
-                        tracing::warn!(target: "me_net::server", %addr, error = %err, "failed to send snapshot");
+                    if let Err(err) = self.transport.send(&peer.addr, bytes) {
+                        tracing::warn!(target: "me_net::server", addr = %peer.addr, error = %err, "failed to send snapshot");
                         break;
                     }
                 }
@@ -535,40 +552,63 @@ fn plan_snapshot_chunks(
     Ok(ranges)
 }
 
-/// Encodes planned snapshot chunks once per unique `last_processed_input`, splitting on rare overflow.
-fn encode_snapshot_chunks(
+/// Encodes planned snapshot chunks once per unique `last_processed_input`, binary-splitting on overflow.
+pub(crate) fn encode_snapshot_chunks(
     server_tick: u32,
     last_processed_input: u32,
     states: &[ReplicatedEntityState],
     ranges: &[std::ops::Range<usize>],
 ) -> Result<Vec<Vec<u8>>, NetError> {
     let mut out = Vec::with_capacity(ranges.len());
+    let mut scratch = NetPacket::Snapshot {
+        server_tick,
+        last_processed_input,
+        states: Vec::new(),
+    };
+    let encode_range = |packet: &mut NetPacket, slice: &[ReplicatedEntityState]| -> Result<Vec<u8>, NetError> {
+        if let NetPacket::Snapshot { states: buf, .. } = packet {
+            buf.clear();
+            buf.extend(slice.iter().cloned());
+        }
+        encode_packet(packet)
+    };
     for range in ranges {
         let mut start = range.start;
         let end = range.end;
         if start == end {
-            out.push(encode_packet(&NetPacket::Snapshot {
-                server_tick,
-                last_processed_input,
-                states: Vec::new(),
-            })?);
+            out.push(encode_range(&mut scratch, &[])?);
             continue;
         }
-        let mut cursor_end = end;
         while start < end {
-            let chunk = states[start..cursor_end].to_vec();
-            match encode_packet(&NetPacket::Snapshot {
-                server_tick,
-                last_processed_input,
-                states: chunk,
-            }) {
+            match encode_range(&mut scratch, &states[start..end]) {
                 Ok(bytes) => {
                     out.push(bytes);
-                    start = cursor_end;
-                    cursor_end = end;
+                    break;
                 }
-                Err(NetError::PacketTooLarge { .. }) if cursor_end - start > 1 => {
-                    cursor_end -= 1;
+                Err(NetError::PacketTooLarge { .. }) if end - start > 1 => {
+                    let mut lo = 1usize;
+                    let mut hi = end - start - 1;
+                    let mut best: Option<(usize, Vec<u8>)> = None;
+                    while lo <= hi {
+                        let mid = lo + (hi - lo) / 2;
+                        match encode_range(&mut scratch, &states[start..start + mid]) {
+                            Ok(bytes) => {
+                                best = Some((mid, bytes));
+                                lo = mid + 1;
+                            }
+                            Err(NetError::PacketTooLarge { .. }) => {
+                                hi = mid - 1;
+                            }
+                            Err(err) => return Err(err),
+                        }
+                    }
+                    let Some((fit_len, bytes)) = best else {
+                        return Err(NetError::InvalidPayload(
+                            "single entity state exceeds MAX_PACKET_BYTES".into(),
+                        ));
+                    };
+                    out.push(bytes);
+                    start += fit_len;
                 }
                 Err(NetError::PacketTooLarge { .. }) => {
                     return Err(NetError::InvalidPayload(

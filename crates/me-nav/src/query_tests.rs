@@ -177,3 +177,32 @@ fn n3_paths_follow_the_astar_portals_before_and_after_reload() {
         println!("{case} A* polygon sequence: {sequence:?}; waypoints: {points:?}");
     }
 }
+
+#[test]
+fn route_scratch_reuse_matches_repeated_queries_deterministically() {
+    let cells = (0..6).flat_map(|z| (0..6).filter(move |&x| (x, z) != (2, 2) && (x, z) != (2, 3)).map(move |x| (x, z, [0.0; 2])));
+    let nav = mesh(cells);
+    let queries = [
+        (Vec3::new(0.5, 0.0, 0.5), Vec3::new(5.5, 0.0, 5.5)),
+        (Vec3::new(0.5, 0.0, 5.5), Vec3::new(5.5, 0.0, 0.5)),
+        (Vec3::new(1.5, 0.0, 2.5), Vec3::new(4.5, 0.0, 2.5)),
+        (Vec3::new(0.5, 0.0, 0.5), Vec3::new(0.5, 0.0, 0.5)),
+    ];
+    let extent = Vec3::splat(0.5);
+    let baseline: Vec<Option<Vec<u32>>> = queries
+        .iter()
+        .map(|&(from, to)| {
+            let s = nav.project(from, extent).unwrap();
+            let e = nav.project(to, extent).unwrap();
+            route::search(&nav, s, e).map(|p| p.into_iter().map(|portal| portal.next_poly).collect())
+        })
+        .collect();
+    for _ in 0..8 {
+        for (idx, &(from, to)) in queries.iter().enumerate() {
+            let s = nav.project(from, extent).unwrap();
+            let e = nav.project(to, extent).unwrap();
+            let got = route::search(&nav, s, e).map(|p| p.into_iter().map(|portal| portal.next_poly).collect());
+            assert_eq!(got, baseline[idx], "route query {idx} drifted after scratch reuse");
+        }
+    }
+}

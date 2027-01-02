@@ -160,6 +160,8 @@ struct TimedSnapshot {
 #[derive(Clone, Debug)]
 pub struct SnapshotInterpolator {
     snapshots: VecDeque<TimedSnapshot>,
+    recycled_map: Option<HashMap<NetId, NetTransformSample>>,
+    anchor: Option<(u32, f64)>,
     max_history: usize,
 }
 
@@ -173,6 +175,8 @@ impl SnapshotInterpolator {
     pub fn new(max_history: usize) -> Self {
         Self {
             snapshots: VecDeque::new(),
+            recycled_map: None,
+            anchor: None,
             max_history: max_history.max(1),
         }
     }
@@ -184,7 +188,16 @@ impl SnapshotInterpolator {
         states: &[ReplicatedEntityState],
     ) {
         let rate = f64::from(tick_rate_hz.max(1.0));
-        let server_time = f64::from(server_tick) / rate;
+        let (anchor_tick, anchor_time) = match self.anchor {
+            Some(anchor) => anchor,
+            None => {
+                let anchor = (server_tick, f64::from(server_tick) / rate);
+                self.anchor = Some(anchor);
+                anchor
+            }
+        };
+        let delta_ticks = server_tick.wrapping_sub(anchor_tick) as i32;
+        let server_time = anchor_time + f64::from(delta_ticks) / rate;
 
         if let Some(existing) = self
             .snapshots
@@ -199,7 +212,11 @@ impl SnapshotInterpolator {
             return;
         }
 
-        let mut transforms = HashMap::with_capacity(states.len());
+        let mut transforms = self
+            .recycled_map
+            .take()
+            .unwrap_or_else(|| HashMap::with_capacity(states.len()));
+        transforms.clear();
         for state in states {
             if let Some(tf) = state.transform {
                 transforms.insert(state.net_id, tf);
@@ -218,11 +235,17 @@ impl SnapshotInterpolator {
             .position(|existing| seq_gt(existing.server_tick, server_tick));
         match insert_at {
             Some(idx) => self.snapshots.insert(idx, snap),
-            None => self.snapshots.push_back(snap),
+            None => {
+                self.anchor = Some((server_tick, server_time));
+                self.snapshots.push_back(snap);
+            }
         }
 
         while self.snapshots.len() > self.max_history {
-            self.snapshots.pop_front();
+            if let Some(mut evicted) = self.snapshots.pop_front() {
+                evicted.transforms.clear();
+                self.recycled_map = Some(evicted.transforms);
+            }
         }
     }
 
@@ -239,7 +262,12 @@ impl SnapshotInterpolator {
     }
 
     pub fn clear(&mut self) {
+        if let Some(mut evicted) = self.snapshots.pop_front() {
+            evicted.transforms.clear();
+            self.recycled_map = Some(evicted.transforms);
+        }
         self.snapshots.clear();
+        self.anchor = None;
     }
 
     pub fn sample(
@@ -248,44 +276,43 @@ impl SnapshotInterpolator {
         render_time: f64,
         max_extrapolation_secs: f64,
     ) -> Option<NetTransformSample> {
-        let latest = self.snapshots.back()?;
         let earliest = self.snapshots.front()?;
 
-        if render_time <= earliest.server_time {
-            return earliest.transforms.get(&net_id).copied();
+        if render_time <= earliest.server_time
+            && let Some(sample) = earliest.transforms.get(&net_id).copied()
+        {
+            return Some(sample);
         }
 
-        if render_time >= latest.server_time {
-            let sample = latest.transforms.get(&net_id).copied()?;
-            let dt = (render_time - latest.server_time)
-                .clamp(0.0, max_extrapolation_secs.max(0.0));
-            return Some(extrapolate_sample(sample, dt as f32));
-        }
-
-        let mut prev = earliest;
-        for curr in self.snapshots.iter().skip(1) {
-            if curr.server_time >= render_time {
-                let s0 = prev.transforms.get(&net_id).copied();
-                let s1 = curr.transforms.get(&net_id).copied();
-                return match (s0, s1) {
-                    (Some(a), Some(b)) => {
-                        let span = (curr.server_time - prev.server_time).max(1e-6);
-                        let alpha = ((render_time - prev.server_time) / span).clamp(0.0, 1.0) as f32;
-                        Some(interpolate_sample(a, b, alpha))
-                    }
-                    (Some(a), None) => {
-                        let dt = (render_time - prev.server_time)
-                            .clamp(0.0, max_extrapolation_secs.max(0.0));
-                        Some(extrapolate_sample(a, dt as f32))
-                    }
-                    (None, Some(b)) => Some(b),
-                    (None, None) => None,
-                };
+        let mut before: Option<(f64, NetTransformSample)> = None;
+        let mut after: Option<(f64, NetTransformSample)> = None;
+        for snap in &self.snapshots {
+            if let Some(&sample) = snap.transforms.get(&net_id) {
+                if snap.server_time <= render_time {
+                    before = Some((snap.server_time, sample));
+                } else {
+                    after = Some((snap.server_time, sample));
+                    break;
+                }
             }
-            prev = curr;
         }
 
-        latest.transforms.get(&net_id).copied()
+        match (before, after) {
+            (Some((t0, a)), Some((t1, b))) => {
+                if render_time <= t0 {
+                    return Some(a);
+                }
+                let span = (t1 - t0).max(1e-6);
+                let alpha = ((render_time - t0) / span).clamp(0.0, 1.0) as f32;
+                Some(interpolate_sample(a, b, alpha))
+            }
+            (Some((t0, a)), None) => {
+                let dt = (render_time - t0).clamp(0.0, max_extrapolation_secs.max(0.0));
+                Some(extrapolate_sample(a, dt as f32))
+            }
+            (None, Some((_, b))) => Some(b),
+            (None, None) => None,
+        }
     }
 }
 
