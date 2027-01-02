@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs::OpenOptions;
 use std::io::{Read, Write};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
 
@@ -60,7 +60,7 @@ pub struct PakArchiveMount {
     bytes: Arc<[u8]>,
     entries: HashMap<String, PakEntry>,
     sorted_paths: Vec<String>,
-    archive_blake3: [u8; 32],
+    archive_blake3: OnceLock<[u8; 32]>,
     stamp_modified_ns: u128,
 }
 
@@ -71,7 +71,7 @@ impl PakArchiveMount {
         if size > MAX_PAK_BYTES {
             return Err(PakError::ArchiveTooLarge { size, max: MAX_PAK_BYTES });
         }
-        Self::parse_and_verify(Arc::from(bytes), None, 0)
+        Self::parse_and_verify(Arc::from(bytes), None, 0, false)
     }
 
     /// Parses and verifies a `MEPAK001` archive from a bounded reader.
@@ -92,11 +92,22 @@ impl PakArchiveMount {
         if size > max_bytes {
             return Err(PakError::ArchiveTooLarge { size, max: max_bytes });
         }
-        Self::parse_and_verify(Arc::from(buf), expected_blake3, stamp_modified_ns)
+        Self::parse_and_verify(Arc::from(buf), expected_blake3, stamp_modified_ns, false)
     }
 
     /// Loads and verifies a `MEPAK001` archive file from disk without following symlinks or reparse points.
+    /// When `expected_blake3` is `Some`, verifies the whole-archive digest in a single pass.
     pub fn from_file(path: &Path, expected_blake3: Option<[u8; 32]>) -> Result<Self, PakError> {
+        Self::from_file_inner(path, expected_blake3, false)
+    }
+
+    /// Loads and verifies a `MEPAK001` archive file, strictly verifying every entry digest even
+    /// when `expected_blake3` is provided (used by offline archive verification tooling).
+    pub fn from_file_verified(path: &Path, expected_blake3: Option<[u8; 32]>) -> Result<Self, PakError> {
+        Self::from_file_inner(path, expected_blake3, true)
+    }
+
+    fn from_file_inner(path: &Path, expected_blake3: Option<[u8; 32]>, force_entry_hashes: bool) -> Result<Self, PakError> {
         reject_symlink_or_reparse(path, false)?;
         let mut opts = OpenOptions::new();
         opts.read(true);
@@ -124,14 +135,28 @@ impl PakArchiveMount {
         }
         let modified_ns = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_nanos()).unwrap_or(0);
         let cap = usize::try_from(file_len).unwrap_or(0);
-        Self::from_reader_with_limit(file, expected_blake3, MAX_PAK_BYTES, modified_ns, cap)
+        let mut buf = Vec::with_capacity(cap);
+        file.take(MAX_PAK_BYTES.saturating_add(1)).read_to_end(&mut buf)?;
+        let size = buf.len() as u64;
+        if size > MAX_PAK_BYTES {
+            return Err(PakError::ArchiveTooLarge { size, max: MAX_PAK_BYTES });
+        }
+        Self::parse_and_verify(Arc::from(buf), expected_blake3, modified_ns, force_entry_hashes)
     }
 
-    fn parse_and_verify(bytes: Arc<[u8]>, expected_blake3: Option<[u8; 32]>, stamp_modified_ns: u128) -> Result<Self, PakError> {
-        let archive_blake3 = *blake3::hash(&bytes).as_bytes();
-        if let Some(expected) = expected_blake3 && !ct_eq_32(&archive_blake3, &expected) {
-            return Err(PakError::ArchiveHashMismatch);
-        }
+    fn parse_and_verify(bytes: Arc<[u8]>, expected_blake3: Option<[u8; 32]>, stamp_modified_ns: u128, force_entry_hashes: bool) -> Result<Self, PakError> {
+        let archive_blake3 = OnceLock::new();
+        let archive_verified = if let Some(expected) = expected_blake3 {
+            // Cryptographically binds header, entry table, and every payload byte in a single pass.
+            let digest = *blake3::hash(&bytes).as_bytes();
+            if !ct_eq_32(&digest, &expected) {
+                return Err(PakError::ArchiveHashMismatch);
+            }
+            let _ = archive_blake3.set(digest);
+            true
+        } else {
+            false
+        };
         let buf = bytes.as_ref();
         if buf.len() < HEADER_LEN { return Err(PakError::Truncated); }
         if buf[0..8] != MEPAK_MAGIC { return Err(PakError::BadMagic); }
@@ -195,11 +220,13 @@ impl PakArchiveMount {
             }
             prev_end = end;
         }
-        for &(start, end, idx) in &ranges {
-            let raw = &raw_entries[idx];
-            let actual = *blake3::hash(&buf[start..end]).as_bytes();
-            if !ct_eq_32(&actual, &raw.hash) {
-                return Err(PakError::EntryHashMismatch { path: raw.path.clone() });
+        if !archive_verified || force_entry_hashes {
+            for &(start, end, idx) in &ranges {
+                let raw = &raw_entries[idx];
+                let actual = *blake3::hash(&buf[start..end]).as_bytes();
+                if !ct_eq_32(&actual, &raw.hash) {
+                    return Err(PakError::EntryHashMismatch { path: raw.path.clone() });
+                }
             }
         }
         sorted_paths.sort_unstable();
@@ -210,7 +237,9 @@ impl PakArchiveMount {
     pub fn entry_count(&self) -> usize { self.entries.len() }
 
     /// Returns the BLAKE3 digest of the full archive bytes.
-    pub fn archive_blake3(&self) -> [u8; 32] { self.archive_blake3 }
+    pub fn archive_blake3(&self) -> [u8; 32] {
+        *self.archive_blake3.get_or_init(|| *blake3::hash(&self.bytes).as_bytes())
+    }
 }
 
 impl VfsMount for PakArchiveMount {
@@ -444,7 +473,8 @@ mod tests {
         let pak_path = tmp_dir.join("bundle.mepak");
         let (hash, len) = write_pak_file(&pak_path, &sample_entries()).unwrap();
         assert!(len > HEADER_LEN as u64);
-        assert!(PakArchiveMount::from_file(&pak_path, Some(hash)).is_ok());
+        let mount = PakArchiveMount::from_file(&pak_path, Some(hash)).unwrap();
+        assert_eq!(mount.archive_blake3(), hash);
         let mut wrong = hash;
         wrong[0] ^= 1;
         assert!(matches!(PakArchiveMount::from_file(&pak_path, Some(wrong)), Err(PakError::ArchiveHashMismatch)));

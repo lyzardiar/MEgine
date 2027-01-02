@@ -11,6 +11,7 @@ use me_base::Vec3;
 use me_render::{MeshRenderer, SceneRenderer};
 use me_scene::{SceneOp, TransactionBatch, TransactionLog, skinning_3d};
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -51,7 +52,8 @@ pub fn import_gltf_directory(
         dir.ancestors().find(|path| path.join("assets").is_dir() || path.join("scenes").is_dir()).unwrap_or(&dir).to_owned()
     });
     let mut glb_files: Vec<PathBuf> = Vec::new();
-    collect_gltf_files(&dir, &mut glb_files);
+    let mut visited_dirs = HashSet::new();
+    collect_gltf_files(&dir, &mut visited_dirs, &mut glb_files);
     glb_files.sort();
     if glb_files.is_empty() {
         return Err(format!("no .glb/.gltf files found under {}", dir.display()));
@@ -59,29 +61,53 @@ pub fn import_gltf_directory(
 
     let cache = Arc::new(skinning_3d::gltf_cook_cache(cache_dir)?);
     let cooked = Arc::new(Mutex::new(Vec::<(String, ModelSource, Arc<CookedGltfModel>, bool)>::new()));
+    let cook_errors = Arc::new(Mutex::new(Vec::<String>::new()));
     let pool = me_jobs::compute_pool();
     pool.scope(|s| {
         for path in &glb_files {
             let cache = Arc::clone(&cache);
             let cooked = Arc::clone(&cooked);
+            let cook_errors = Arc::clone(&cook_errors);
             let path = path.clone();
             let project = &project;
             let directory = &dir;
             s.spawn(async move {
                 let source = ModelSource::from_file(project, &path).map(|source| (source, true))
                     .or_else(|_| ModelSource::from_file(directory, &path).map(|source| (source, false)));
-                let Ok((source, in_project)) = source else { return; };
-                if let Ok(model) = cached_cook_gltf_model(&cache, &path, 0) {
-                    let name = path
-                        .file_stem()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("mesh")
-                        .to_string();
-                    cooked.lock().unwrap().push((name, source, Arc::new(model), in_project));
+                let (source, in_project) = match source {
+                    Ok(resolved) => resolved,
+                    Err(err) => {
+                        tracing::warn!(path = %path.display(), error = %err, "failed to resolve glTF model source");
+                        cook_errors.lock().unwrap().push(format!("{}: {err}", path.display()));
+                        return;
+                    }
+                };
+                match cached_cook_gltf_model(&cache, &path, 0) {
+                    Ok(model) => {
+                        let name = path
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("mesh")
+                            .to_string();
+                        cooked.lock().unwrap().push((name, source, Arc::new(model), in_project));
+                    }
+                    Err(err) => {
+                        tracing::warn!(path = %path.display(), error = %err, "failed to cook glTF model");
+                        cook_errors.lock().unwrap().push(format!("{}: {err}", path.display()));
+                    }
                 }
             });
         }
     });
+
+    let mut errors = Arc::try_unwrap(cook_errors)
+        .map_err(|_| "cook error lock still held".to_string())?
+        .into_inner()
+        .unwrap();
+    if !errors.is_empty() {
+        errors.sort();
+        return Err(format!("failed to cook {} glTF file(s):\n{}", errors.len(), errors.join("\n")));
+    }
 
     let mut list = Arc::try_unwrap(cooked)
         .map_err(|_| "cook thread lock still held".to_string())?
@@ -161,18 +187,44 @@ pub fn import_gltf_directory(
     })
 }
 
-fn collect_gltf_files(dir: &Path, out: &mut Vec<PathBuf>) {
+fn is_symlink_or_reparse(metadata: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        metadata.file_type().is_symlink() || (metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+    }
+    #[cfg(not(windows))]
+    {
+        metadata.file_type().is_symlink()
+    }
+}
+
+fn collect_gltf_files(dir: &Path, visited: &mut HashSet<PathBuf>, out: &mut Vec<PathBuf>) {
+    let Ok(canonical) = dir.canonicalize() else {
+        return;
+    };
+    if !visited.insert(canonical) {
+        return;
+    }
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
         let p = entry.path();
-        if p.is_dir() {
+        let Ok(metadata) = std::fs::symlink_metadata(&p) else {
+            continue;
+        };
+        if is_symlink_or_reparse(&metadata) {
+            continue;
+        }
+        if metadata.is_dir() {
             let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
             if !name.starts_with('.') {
-                collect_gltf_files(&p, out);
+                collect_gltf_files(&p, visited, out);
             }
-        } else if let Some(ext) = p.extension().and_then(|e| e.to_str())
+        } else if metadata.is_file()
+            && let Some(ext) = p.extension().and_then(|e| e.to_str())
             && (ext.eq_ignore_ascii_case("glb") || ext.eq_ignore_ascii_case("gltf"))
         {
             out.push(p);

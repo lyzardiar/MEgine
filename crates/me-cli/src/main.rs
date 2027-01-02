@@ -24,7 +24,6 @@ mod project_data_pack;
 mod render_texture_pkg;
 mod mesh_texture_pkg;
 mod surface_shader_pack;
-mod migrate_scenes;
 mod raw_image_pkg;
 mod scaffold;
 mod script_imports;
@@ -54,7 +53,7 @@ fn print_usage() {
     println!("  {}", bake_lighting::USAGE);
     println!("  {}", bake_lighting::gi_lightmaps::USAGE);
     println!("  me-cli export-log <player|editor> <new-file>");
-    println!("  me-cli cook <project> [--clean]       Parallel texture, glTF and audio cook into Library/Cache");
+    println!("  me-cli cook <project> [--clean] [--bench-warm-load]  Parallel texture, glTF and audio cook into Library/Cache");
     println!("  me-cli build <project> [--target windows|linux|macos|web-wasm|android-apk] --out <dir>");
     println!("  {}", windows_args::USAGE);
     println!("  {}", desktop_build::USAGE);
@@ -168,7 +167,7 @@ fn main() {
         print_usage();
         return;
     }
-    if matches!(os_args.first().and_then(|arg| arg.to_str()), Some("validate" | "doctor" | "test" | "migrate-meta" | "migrate-scenes" | "script-sdk")) {
+    if matches!(os_args.first().and_then(|arg| arg.to_str()), Some("validate" | "doctor" | "test" | "migrate-meta" | "script-sdk")) {
         if let Err(exit) = project_checks::run(&os_args) {
             std::process::exit(exit);
         }
@@ -207,10 +206,16 @@ fn main() {
                 .map(PathBuf::from)
                 .ok_or_else(|| "missing <project>".to_string());
             let clean = args.iter().any(|a| a == "--clean");
+            let bench_warm_load = args.iter().any(|a| a == "--bench-warm-load");
             dir.and_then(|d| {
                 let delegation = std::env::var_os(me_project::active_lock::HUB_LOCK_TX);
-                let token = delegation.as_deref().map(|value| value.to_str().unwrap_or_default());
-                let s = match cook::cook_locked(&d, clean, token) {
+                let token = match delegation.as_deref() {
+                    Some(value) => Some(value.to_str().ok_or_else(|| {
+                        format!("{} must be valid UTF-8", me_project::active_lock::HUB_LOCK_TX)
+                    })?),
+                    None => None,
+                };
+                let s = match cook::cook_locked(&d, clean, token, bench_warm_load) {
                     Ok(summary) => summary,
                     Err(err) if err.is_activity_conflict() => {
                         eprintln!("me-cli error: {err}");
@@ -225,16 +230,28 @@ fn main() {
                 if s.fonts_packaged != 0 {
                     println!("Font dependencies: {} file(s), {} bytes", s.fonts_packaged, s.font_bytes);
                 }
-                println!(
-                    "Cooked {} textures, {} meshes ({} tris, {:.2} MB) in {:.2}s ({:.1} MB/s) | warm rkyv+mmap load: {:.2} ms",
-                    s.textures_cooked,
-                    s.meshes_cooked,
-                    s.total_triangles,
-                    s.source_bytes as f64 / (1024.0 * 1024.0),
-                    s.cook_seconds,
-                    s.throughput_mb_s,
-                    s.warm_load_ms,
-                );
+                if bench_warm_load {
+                    println!(
+                        "Cooked {} textures, {} meshes ({} tris, {:.2} MB) in {:.2}s ({:.1} MB/s) | warm rkyv+mmap load: {:.2} ms",
+                        s.textures_cooked,
+                        s.meshes_cooked,
+                        s.total_triangles,
+                        s.source_bytes as f64 / (1024.0 * 1024.0),
+                        s.cook_seconds,
+                        s.throughput_mb_s,
+                        s.warm_load_ms,
+                    );
+                } else {
+                    println!(
+                        "Cooked {} textures, {} meshes ({} tris, {:.2} MB) in {:.2}s ({:.1} MB/s)",
+                        s.textures_cooked,
+                        s.meshes_cooked,
+                        s.total_triangles,
+                        s.source_bytes as f64 / (1024.0 * 1024.0),
+                        s.cook_seconds,
+                        s.throughput_mb_s,
+                    );
+                }
                 if token.is_some() {
                     use me_project::cache_verify::{COOK_RECEIPT_PREFIX, CacheCookReceipt};
                     let receipt = CacheCookReceipt { textures_cooked: s.textures_cooked, meshes_cooked: s.meshes_cooked,

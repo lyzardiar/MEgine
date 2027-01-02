@@ -18,6 +18,16 @@ const TEXTURE: &str = "assets/Models/Images/skin.png";
 const HDR: &str = "assets/Environment/sky.hdr";
 const UNUSED: &str = "assets/Models/unused.gltf";
 
+// Valid 1x1 white RGBA PNG so strict cook decoding succeeds cleanly.
+const VALID_PNG_1X1: &[u8] = &[
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
+    0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+    0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00,
+    0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0xF8, 0xCF, 0xC0, 0xF0,
+    0x1F, 0x00, 0x05, 0x00, 0x01, 0xFF, 0x89, 0x99, 0x3D, 0x1D, 0x00, 0x00,
+    0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+];
+
 fn write(root: &Path, relative: &str, data: &[u8]) {
     let path = root.join(relative);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -38,7 +48,7 @@ fn fixture() -> (StagingDir, PathBuf, SceneAsset) {
     write(&project, STATIC, &glb);
     write(&project, UNUSED, br#"{"asset":{"version":"2.0"}}"#);
     write(&project, BUFFER, &[0, 1, 2, 3]);
-    write(&project, TEXTURE, b"model image");
+    write(&project, TEXTURE, VALID_PNG_1X1);
     write(&project, HDR, b"environment image");
     write(&project, PROJECT_ENVIRONMENT_SETTINGS_REL_PATH, format!("\u{feff}(hdr_texture: Some({HDR:?}), ambient_intensity: 0.75)\r\n").as_bytes());
     for path in [SKIN, STATIC, BUFFER, TEXTURE, HDR] {

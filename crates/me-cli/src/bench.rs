@@ -1,7 +1,7 @@
 //! `me-cli bench`: End-to-end Release benchmark across Asset Cooking, 1440p GPU PBR,
 //! and Full-Stack ECS + QuickJS-NG + Rapier3D + Kira + Anim simulation.
 
-use crate::cook::{cook_project, CookSummary};
+use crate::cook::{cook_project_bench, CookSummary};
 use me_anim::{AnimPlugin, AnimationClip, AnimatorStateMachine, Joint, JointPose, JointTrack, Skeleton, SkinMatrices};
 use me_app::{App, CorePlugin};
 use me_audio::{generate_sine_clip, AudioEngine, AudioListener, AudioPlugin, AudioSource};
@@ -74,7 +74,7 @@ pub fn run_benchmark(scene_dir: Option<&Path>, out_path: &Path) -> Result<BenchR
     let sample_cook = if let Some(dir) = scene_dir
         && dir.exists()
     {
-        Some(cook_project(dir, true)?)
+        Some(cook_project_bench(dir, true)?)
     } else {
         None
     };

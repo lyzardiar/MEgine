@@ -97,6 +97,7 @@ fn open_sentinel(root: &Path, create: bool) -> Result<Option<File>> {
     options.open(&path).map(Some).map_err(|err| lock_io(&path, err))
 }
 
+#[allow(unused_variables)]
 fn no_follow(options: &mut OpenOptions) {
     #[cfg(windows)]
     {

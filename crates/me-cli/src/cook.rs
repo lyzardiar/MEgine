@@ -94,10 +94,14 @@ fn clean_cache_except_atlases(cache_dir: &Path, atlas_dir: &Path) -> std::io::Re
 }
 
 pub fn cook_project(project_dir: &Path, clean_cache: bool) -> Result<CookSummary, String> {
-    cook_locked(project_dir, clean_cache, None).map_err(|err| err.to_string())
+    cook_locked(project_dir, clean_cache, None, false).map_err(|err| err.to_string())
 }
 
-pub(crate) fn cook_locked(project_dir: &Path, clean_cache: bool, delegation: Option<&str>) -> me_project::Result<CookSummary> {
+pub(crate) fn cook_project_bench(project_dir: &Path, clean_cache: bool) -> Result<CookSummary, String> {
+    cook_locked(project_dir, clean_cache, None, true).map_err(|err| err.to_string())
+}
+
+pub(crate) fn cook_locked(project_dir: &Path, clean_cache: bool, delegation: Option<&str>, bench_warm_load: bool) -> me_project::Result<CookSummary> {
     let path = me_project::cache_paths::to_verbatim_fs_path(project_dir)
         .map_err(|err| ProjectError::at("ProjectUnreadable", project_dir, err))?;
     let root = if delegation.is_some() { Project::open(&path)?.root }
@@ -121,7 +125,7 @@ pub(crate) fn cook_locked(project_dir: &Path, clean_cache: bool, delegation: Opt
     let _raw_images = crate::raw_image_pkg::RawImagePack::collect(&root, scenes.iter()).map_err(failed)?;
     let fonts = FontPack::collect(&root, false, scenes.iter()).map_err(failed)?;
     let authored = AuthoredSprites::collect(&root, &sprites, &scenes.startup, scenes.iter(), Collection::Legacy).map_err(|error| failed(error.into()))?;
-    let mut summary = cook_impl(&root, clean_cache, delegation.is_some(), &sprites, &authored, None, false).map_err(failed)?;
+    let mut summary = cook_impl(&root, clean_cache, delegation.is_some(), &sprites, &authored, None, false, bench_warm_load).map_err(failed)?;
     scenes.materials.publish(&root.join("Library/Cache")).map_err(failed)?;
     summary.fonts_packaged = fonts.count();
     summary.font_bytes = fonts.bytes();
@@ -129,14 +133,14 @@ pub(crate) fn cook_locked(project_dir: &Path, clean_cache: bool, delegation: Opt
 }
 
 pub(crate) fn cook_with_sprites(project_dir: &Path, clean_cache: bool, sprites: &SpriteAssetIndex, authored: &AuthoredSprites) -> Result<CookSummary, String> {
-    cook_impl(project_dir, clean_cache, false, sprites, authored, None, true)
+    cook_impl(project_dir, clean_cache, false, sprites, authored, None, true, false)
 }
 
 pub(crate) fn cook_web_sprites(project_dir: &Path, sprites: &SpriteAssetIndex, authored: &AuthoredSprites, cache: &Path) -> Result<CookSummary, String> {
-    cook_impl(project_dir, false, false, sprites, authored, Some(cache), false)
+    cook_impl(project_dir, false, false, sprites, authored, Some(cache), false, false)
 }
 
-fn cook_impl(project_dir: &Path, clean_cache: bool, delegated: bool, sprites: &SpriteAssetIndex, authored: &AuthoredSprites, web_cache: Option<&Path>, desktop: bool) -> Result<CookSummary, String> {
+fn cook_impl(project_dir: &Path, clean_cache: bool, delegated: bool, sprites: &SpriteAssetIndex, authored: &AuthoredSprites, web_cache: Option<&Path>, desktop: bool, bench_warm_load: bool) -> Result<CookSummary, String> {
     let t_cook = Instant::now();
     let tiles = TileAssetIndex::scan(project_dir).map_err(|err| err.to_string())?;
     let (used_rules, rule_tile_variant_dependencies) = rule_tile_variants::collect(&tiles, sprites, &authored.tiles)?;
@@ -299,10 +303,6 @@ fn cook_impl(project_dir: &Path, clean_cache: bool, delegated: bool, sprites: &S
         }
     });
     let mut errs = errors.lock().unwrap();
-    if !clean_cache && !errs.is_empty() {
-        tracing::warn!(count = errs.len(), first = %errs[0], "some assets failed to cook");
-        errs.clear();
-    }
     let mut sprite_failures = sprite_errors.lock().unwrap();
     if !sprite_failures.is_empty() {
         sprite_failures.sort_unstable_by(|a, b| a.0.cmp(&b.0));
@@ -356,23 +356,27 @@ fn cook_impl(project_dir: &Path, clean_cache: bool, delegated: bool, sprites: &S
     sprite_normals.report();
     let cook_seconds = t_cook.elapsed().as_secs_f64();
 
-    // Measure warm rkyv + mmap parallel load across all cooked artifacts.
     let keys = std::mem::take(&mut *cooked_keys.lock().unwrap());
-    let t_warm = Instant::now();
-    pool.scope(|s| {
-        for (source, key) in &keys {
-            let is_tex = source.is_some();
-            let path = cache.path_for(*key);
-            s.spawn(async move {
-                if is_tex {
-                    let _ = load_cooked_texture(&path);
-                } else {
-                    let _ = load_cooked_mesh(&path);
-                }
-            });
-        }
-    });
-    let warm_load_ms = t_warm.elapsed().as_secs_f64() * 1000.0;
+    let warm_load_ms = if bench_warm_load {
+        // Measure warm rkyv + mmap parallel load across all cooked artifacts when requested.
+        let t_warm = Instant::now();
+        pool.scope(|s| {
+            for (source, key) in &keys {
+                let is_tex = source.is_some();
+                let path = cache.path_for(*key);
+                s.spawn(async move {
+                    if is_tex {
+                        let _ = load_cooked_texture(&path);
+                    } else {
+                        let _ = load_cooked_mesh(&path);
+                    }
+                });
+            }
+        });
+        t_warm.elapsed().as_secs_f64() * 1000.0
+    } else {
+        0.0
+    };
 
     let total_src = src_bytes.load(Ordering::Relaxed);
     let throughput_mb_s = if cook_seconds > 1e-6 {
@@ -530,6 +534,7 @@ mod tests {
         meta.write(&model_path).unwrap();
         let summary_off = cook_project(&project, true).unwrap();
         assert_eq!(summary_off.meshes_cooked, 1);
+        assert_eq!(summary_off.warm_load_ms, 0.0);
         let cache = CookCache::new(project.join("Library/Cache"), u64::MAX).unwrap();
         let off_path = cache.path_for(mesh_cook_key(&raw, MeshCompression::Off));
         let off_bytes = std::fs::read(&off_path).unwrap();
@@ -620,5 +625,32 @@ mod tests {
         let decoded = load_cooked_mesh(&med_path).unwrap();
         assert_eq!(decoded.vertices.len(), 4);
         assert_eq!(decoded.indices, vec![0, 1, 2, 0, 2, 3]);
+    }
+
+    #[test]
+    fn cook_non_clean_fails_on_corrupt_asset() {
+        let dir = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+        let project = dir.path().join("project");
+        let scene_dir = project.join("assets/scenes");
+        let bad_tex = project.join("assets/bad.png");
+        std::fs::create_dir_all(&scene_dir).unwrap();
+        let scene_path = scene_dir.join("Main.mscene.ron");
+        let scene_ron = format!(
+            r#"(schema_version:{},name:"CookErr",entities:[])"#,
+            me_scene::SCENE_SCHEMA_VERSION
+        );
+        std::fs::write(&scene_path, scene_ron).unwrap();
+        AssetMeta::for_path("assets/scenes/Main.mscene.ron", ImporterKind::Scene)
+            .write(&scene_path)
+            .unwrap();
+        std::fs::write(
+            project.join(me_project::PROJECT_FILE),
+            r#"(name:"CookErr",engine_version:"2.0.0-alpha.0",startup_scene:"assets/scenes/Main.mscene.ron")"#,
+        )
+        .unwrap();
+        std::fs::write(&bad_tex, b"not a valid png").unwrap();
+
+        let err = cook_project(&project, false).unwrap_err();
+        assert!(err.contains("bad.png"), "expected bad.png error, got: {err}");
     }
 }

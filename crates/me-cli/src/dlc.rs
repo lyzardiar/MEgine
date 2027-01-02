@@ -430,7 +430,7 @@ fn run_verify_with_key(args: &VerifyArgs, sign_key: Option<&[u8]>) -> Result<Ver
         require_plain_file(&path, "bundle")?;
         let expected_hash = verify_bundle_file(&path, entry)
             .map_err(|e| (3, format!("bundle `{}` verification failed: {e}", entry.id)))?;
-        let mount = PakArchiveMount::from_file(&path, Some(expected_hash))
+        let mount = PakArchiveMount::from_file_verified(&path, Some(expected_hash))
             .map_err(|e| (3, format!("bundle `{}` archive verification failed: {e}", entry.id)))?;
         bundles.push(VerifiedBundleReport {
             id: entry.id.clone(),
