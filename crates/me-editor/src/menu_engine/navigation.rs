@@ -12,6 +12,9 @@ pub(crate) struct Navigation {
     pub(super) scroll: RefCell<Vec<super::native::Scroll>>,
     rendered: RefCell<Option<(OpenMenu, Vec<MenuEntry>)>>,
     component_owner: std::cell::Cell<Option<me_ecs::Entity>>,
+    pub(super) last_menu: std::cell::Cell<OpenMenu>,
+    pub(super) main_scroll_stale: std::cell::Cell<bool>,
+    pub(crate) main_scroll_max: std::cell::Cell<f32>,
     pub(crate) focus: Option<String>,
 }
 
@@ -22,13 +25,34 @@ impl Navigation {
         self.focus = None;
         self.rendered.get_mut().take();
         self.component_owner.set(None);
+        self.last_menu.set(OpenMenu::None);
+        self.main_scroll_stale.set(true);
+        self.main_scroll_max.set(0.0);
     }
 
     pub(super) fn publish(&self, menu: OpenMenu, entries: Vec<MenuEntry>, target: Option<me_ecs::Entity>) {
         self.component_owner.set(target);
         // Flat component menus have no separate keyboard handler. Use the same
         // snapshot as cascades without taking keys from independent text pickers.
-        let navigable = matches!(menu, OpenMenu::GameCanvasWarnings | OpenMenu::Help | OpenMenu::Layout | OpenMenu::MeshPick | OpenMenu::Skin3dPicker | OpenMenu::BodyKindPick | OpenMenu::ColliderShapePick)
+        let navigable = matches!(
+            menu,
+            OpenMenu::GameCanvasWarnings
+                | OpenMenu::Help
+                | OpenMenu::Layout
+                | OpenMenu::MeshPick
+                | OpenMenu::Skin3dPicker
+                | OpenMenu::BodyKindPick
+                | OpenMenu::ColliderShapePick
+                | OpenMenu::TagPick
+                | OpenMenu::LayerPick
+                | OpenMenu::StaticFlagsPick
+                | OpenMenu::FieldContext
+                | OpenMenu::InspectorPanelMenu
+                | OpenMenu::ShaderPick
+                | OpenMenu::SurfaceShaderPick
+                | OpenMenu::ShadowModePick
+                | OpenMenu::LightTypePick
+        )
             || entries.iter().any(|entry| match entry {
                 MenuEntry::Submenu { .. } => true,
                 MenuEntry::Item { id, .. } => crate::inspector_actions::folds::is_command(id)

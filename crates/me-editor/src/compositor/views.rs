@@ -48,7 +48,7 @@ impl EditorCompositor {
                 wheel.hsv_tracks = false;
                 return;
             }
-            wheel.color = crate::color_picker::current_color(app, state);
+            wheel.color = crate::color_picker::wheel::gpu_display_color(app, state);
             wheel.hsv = state.color_wheel.hsv(wheel.color);
             wheel.hsv_tracks = state.color_wheel.hsv_tracks();
         }

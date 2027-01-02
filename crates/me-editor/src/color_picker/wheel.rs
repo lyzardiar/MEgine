@@ -23,6 +23,7 @@ pub(crate) struct Wheel {
     hue: f32,
     saturation: f32,
     drag: Option<(Drag, UiRect)>,
+    drag_hdr_gain: Option<f32>,
     draft: Option<Draft>,
     selection_drag: Option<UiRect>,
     sampling: bool,
@@ -38,9 +39,81 @@ pub(crate) struct Wheel {
 enum Drag { Hue, Square, Channel(usize), HdrEv }
 
 pub(crate) fn active(state: &EditorState) -> bool {
-    use CanvasColor::*;
-    state.open_menu == OpenMenu::ColorPicker && matches!(state.color_target,
-        Some(ColorTarget::Canvas(Image | Text | Sprite | Normal | Hover | Press | Disabled | Focus | InputNormal | InputFocused | InputDisabled | InputCaret | InputSelection | Standard(_))))
+    state.open_menu == OpenMenu::ColorPicker
+        && state.color_target.as_ref().is_some_and(|target| {
+            !matches!(
+                target,
+                ColorTarget::GraphicEffect(_)
+                    | ColorTarget::ImageGradient(_)
+                    | ColorTarget::Trail(_)
+                    | ColorTarget::LineRenderer2D
+                    | ColorTarget::ParticleStart
+                    | ColorTarget::ParticleGradient
+                    | ColorTarget::Canvas(CanvasColor::RawImage)
+            )
+        })
+}
+
+pub(crate) fn contains_point(tree: &UiTree, cursor: [f32; 2]) -> bool {
+    ["ColorPickerPopover", "ColorWheelPopover"].iter().any(|name| {
+        find_named_rect(tree, name).is_some_and(|rect| rect.contains(cursor[0], cursor[1]))
+    })
+}
+
+fn display_color(app: &App, state: &EditorState) -> [f32; 4] {
+    let raw = current_color(app, state);
+    if super::hdr::is_hdr_target_in(state, app) {
+        let rgb = if let Some(gain) = state.color_wheel.drag_hdr_gain.filter(|g| g.is_finite() && *g > 1.0) {
+            [
+                (raw[0] / gain).clamp(0.0, 1.0),
+                (raw[1] / gain).clamp(0.0, 1.0),
+                (raw[2] / gain).clamp(0.0, 1.0),
+            ]
+        } else {
+            super::hdr::normalize_rgb([raw[0], raw[1], raw[2]])
+        };
+        [rgb[0], rgb[1], rgb[2], raw[3]]
+    } else {
+        raw
+    }
+}
+
+pub(crate) fn gpu_display_color(app: &App, state: &EditorState) -> [f32; 4] {
+    display_color(app, state)
+}
+
+fn hex_rgb([r, g, b, _]: [f32; 4]) -> String {
+    let to_u8 = |v: f32| (255.0 * v.clamp(0.0, 1.0)).round() as u8;
+    format!("#{:02X}{:02X}{:02X}", to_u8(r), to_u8(g), to_u8(b))
+}
+
+fn scale_with_hdr_peak(peak: f32, edited: [f32; 4], hdr_enabled: bool) -> [f32; 4] {
+    if !hdr_enabled {
+        return edited;
+    }
+    if peak.is_finite() && peak > 1.0 {
+        [edited[0] * peak, edited[1] * peak, edited[2] * peak, edited[3]]
+    } else {
+        edited
+    }
+}
+
+fn title_for_target(target: Option<&ColorTarget>) -> &'static str {
+    match target {
+        Some(ColorTarget::BaseColor) => "Color · Base Color",
+        Some(ColorTarget::Emissive) => "Color · Emissive",
+        Some(ColorTarget::LightColor(..) | ColorTarget::DirectionalColor | ColorTarget::SpotColor) => "Color · Light",
+        Some(ColorTarget::CameraClear(_)) => "Color · Camera Clear",
+        Some(ColorTarget::SunColor(_)) => "Color · Sun Light",
+        Some(ColorTarget::SkyColor(_)) => "Color · Game Clear",
+        Some(ColorTarget::FogColor) => "Color · Fog",
+        Some(ColorTarget::Canvas(CanvasColor::Light2D)) => "Color · Light 2D",
+        Some(ColorTarget::Timeline2dRgb) => "Color · Timeline RGB",
+        Some(ColorTarget::RuleTileTint) => "Color · Rule Tile",
+        Some(ColorTarget::TileTint) => "Color · Tile Tint",
+        Some(ColorTarget::ScriptField { .. }) => "Color · Script",
+        _ => "Color",
+    }
 }
 
 pub(crate) fn ime_field(state: &EditorState) -> Option<usize> {
@@ -79,6 +152,7 @@ impl Wheel {
         self.hue = 0.0;
         self.saturation = 0.0;
         self.drag = None;
+        self.drag_hdr_gain = None;
         self.draft = None;
         self.selection_drag = None;
         self.sampling = false;
@@ -105,12 +179,50 @@ impl Wheel {
 }
 
 fn apply(state: &mut EditorState, app: &mut App, color: [f32; 4], channels: [bool; 4]) {
-    let current = current_color(app, state);
-    if (0..4).all(|i| !channels[i] || current[i] == color[i]) {
-        let mixed = mixed_channels(app, state, current);
+    let raw = current_color(app, state);
+    let hdr_enabled = super::hdr::is_hdr_target_in(state, app);
+    if hdr_enabled && state.inspected_entities().len() > 1 && !crate::asset_db::material_inspector::active(state) {
+        let active_peak = state.color_wheel.drag_hdr_gain.unwrap_or_else(|| raw[0].max(raw[1]).max(raw[2]));
+        let active_scaled = scale_with_hdr_peak(active_peak, color, true);
+        let norm = super::hdr::normalize_rgb([active_scaled[0], active_scaled[1], active_scaled[2]]);
+        let [h, s, _] = state.color_wheel.hsv([norm[0], norm[1], norm[2], color[3]]);
+        state.color_wheel.hue = h;
+        state.color_wheel.saturation = s;
+        apply_component_selection(app, state, |slot| {
+            let p = slot[0].max(slot[1]).max(slot[2]);
+            let gain = if p.is_finite() && p > 1.0 { p } else { 1.0 };
+            for i in 0..3 {
+                if channels[i] {
+                    slot[i] = color[i] * gain;
+                }
+            }
+            if channels[3] && slot.len() > 3 {
+                slot[3] = color[3];
+            }
+        });
+        return;
+    }
+    let peak = state.color_wheel.drag_hdr_gain.unwrap_or_else(|| raw[0].max(raw[1]).max(raw[2]));
+    let color = scale_with_hdr_peak(peak, color, hdr_enabled);
+    if (0..4).all(|i| !channels[i] || raw[i] == color[i]) {
+        let mixed = mixed_channels(app, state, raw);
         if !(0..4).any(|i| channels[i] && mixed[i]) { return; }
     }
-    let [h,s,_] = state.color_wheel.hsv(color);
+    let norm = if hdr_enabled {
+        let n = if let Some(gain) = state.color_wheel.drag_hdr_gain.filter(|g| g.is_finite() && *g > 1.0) {
+            [
+                (color[0] / gain).clamp(0.0, 1.0),
+                (color[1] / gain).clamp(0.0, 1.0),
+                (color[2] / gain).clamp(0.0, 1.0),
+            ]
+        } else {
+            super::hdr::normalize_rgb([color[0], color[1], color[2]])
+        };
+        [n[0], n[1], n[2], color[3]]
+    } else {
+        color
+    };
+    let [h,s,_] = state.color_wheel.hsv(norm);
     state.color_wheel.hue = h;
     state.color_wheel.saturation = s;
     if !apply_selection(app, state, color, channels) { apply_color(app, state, color); }
@@ -125,13 +237,30 @@ fn same_hsv_value(channel: usize, a: f32, b: f32) -> bool {
 
 fn apply_hsv(state: &mut EditorState, app: &mut App, hsv: [f32; 3], channels: [bool; 3]) {
     let fallback = [state.color_wheel.hue, state.color_wheel.saturation, 0.0];
-    let current = current_color(app, state);
+    let current = display_color(app, state);
+    let hdr_enabled = super::hdr::is_hdr_target_in(state, app);
     state.color_wheel.hue = hsv[0];
     state.color_wheel.saturation = hsv[1];
     if apply_component_selection(app, state, |color| {
-        let before = Wheel::rgb_to_hsv([color[0], color[1], color[2], 1.0], fallback);
+        let peak = if hdr_enabled {
+            let p = color[0].max(color[1]).max(color[2]);
+            if p.is_finite() && p > 1.0 { p } else { 1.0 }
+        } else {
+            1.0
+        };
+        let norm = if peak > 1.0 {
+            [color[0] / peak, color[1] / peak, color[2] / peak, 1.0]
+        } else {
+            [color[0], color[1], color[2], 1.0]
+        };
+        let before = Wheel::rgb_to_hsv(norm, fallback);
         let after = std::array::from_fn(|i| if channels[i] && !same_hsv_value(i, hsv[i], before[i]) { hsv[i] } else { before[i] });
-        if after != before { color[..3].copy_from_slice(&rgb(after, 1.0)[..3]); }
+        if after != before {
+            let next = rgb(after, 1.0);
+            color[0] = next[0] * peak;
+            color[1] = next[1] * peak;
+            color[2] = next[2] * peak;
+        }
     }) { return; }
     let before = Wheel::rgb_to_hsv(current, fallback);
     if (0..3).any(|i| channels[i] && !same_hsv_value(i, hsv[i], before[i])) {
@@ -143,9 +272,22 @@ fn mixed_numeric_channels(app: &App, state: &EditorState, rgba: [f32; 4], mut mi
     if !state.color_wheel.hsv_tracks() { return mixed; }
     mixed[..3].fill(false);
     let Some(target) = &state.color_target else { return mixed; };
+    let hdr_enabled = super::hdr::is_hdr_target_in(state, app);
+    let rgba = if hdr_enabled {
+        let n = super::hdr::normalize_rgb([rgba[0], rgba[1], rgba[2]]);
+        [n[0], n[1], n[2], rgba[3]]
+    } else {
+        rgba
+    };
     let hsv = state.color_wheel.hsv(rgba);
     for &entity in state.inspected_entities() {
         let Some(color) = component_color(app, entity, target) else { break; };
+        let color = if hdr_enabled {
+            let n = super::hdr::normalize_rgb([color[0], color[1], color[2]]);
+            [n[0], n[1], n[2], color[3]]
+        } else {
+            color
+        };
         let other = state.color_wheel.hsv(color);
         for i in 0..3 { mixed[i] |= !same_hsv_value(i, hsv[i], other[i]); }
     }
@@ -154,7 +296,7 @@ fn mixed_numeric_channels(app: &App, state: &EditorState, rgba: [f32; 4], mut mi
 
 fn commit(state: &mut EditorState, app: &mut App) -> bool {
     let Some(draft) = &state.color_wheel.draft else { return true };
-    let color = current_color(app, state);
+    let color = display_color(app, state);
     let hsv = state.color_wheel.hsv(color);
     let Ok(edit) = draft.parse(state.color_wheel.mode, color, hsv) else { return false };
     state.color_wheel.draft = None;
@@ -178,10 +320,11 @@ pub(crate) fn motion(state: &mut EditorState, app: &mut App, [x,y]: [f32; 2]) ->
     let Some((drag, rect)) = state.color_wheel.drag else { return false };
     let u = (x - rect.x) / rect.width.max(1.0);
     if matches!(drag, Drag::HdrEv) {
+        state.color_wheel.drag_hdr_gain = None;
         let _ = super::hdr::slider(super::hdr::EV_SLIDER, u, state, app);
         return true;
     }
-    let mut color = current_color(app, state);
+    let mut color = display_color(app, state);
     let v = (y - rect.y) / rect.height.max(1.0);
     let mut hsv = state.color_wheel.hsv(color);
     let channels = match drag {
@@ -211,8 +354,13 @@ pub(crate) fn motion(state: &mut EditorState, app: &mut App, [x,y]: [f32; 2]) ->
 }
 
 fn finish(state: &mut EditorState, app: &mut App, commit: bool) {
+    state.color_wheel.drag_hdr_gain = None;
     if state.color_wheel.drag.take().is_none() { return; }
     state.anim2d.finish_key_edit_drag(commit);
+    crate::rule_tile_actions::finish_tint(state);
+    if state.lighting_slider.is_some() {
+        crate::lighting_2d_input::finish(state, app, commit);
+    }
     finish_input_color_drag(app, state, commit);
 }
 
@@ -259,7 +407,12 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, input: EditorKeyInput<
     if composing { return true; }
     match input.code {
         Some(Enter | NumpadEnter | Tab) => {
-            let next = (draft.channel + if shift { FIELDS.len() - 1 } else { 1 }) % FIELDS.len();
+            let show_alpha = supports_alpha(state.color_target.as_ref());
+            let step = if shift { -1_isize } else { 1 };
+            let mut next = (draft.channel as isize + step).rem_euclid(FIELDS.len() as isize) as usize;
+            if !show_alpha && next == 3 {
+                next = (next as isize + step).rem_euclid(FIELDS.len() as isize) as usize;
+            }
             if commit(state, app) && input.code == Some(Tab) { focus(state, app, next); }
         }
         _ => {
@@ -304,12 +457,20 @@ fn edit_key(
 }
 
 fn focus(state: &mut EditorState, app: &App, channel: usize) {
-    let color = current_color(app, state);
-    let mixed = mixed_channels(app, state, color);
-    let mixed = if channel == 4 { mixed.contains(&true) } else { mixed_numeric_channels(app, state, color, mixed)[channel] };
+    let color = display_color(app, state);
+    let raw = current_color(app, state);
+    let mixed = mixed_channels(app, state, raw);
+    let mixed = if channel == 4 { mixed.contains(&true) } else { mixed_numeric_channels(app, state, raw, mixed)[channel] };
+    let show_alpha = supports_alpha(state.color_target.as_ref());
     let wheel = &mut state.color_wheel;
     wheel.clear_ime();
-    let value = if mixed { String::new() } else { wheel.mode.display(color, wheel.hsv(color), channel) };
+    let value = if mixed {
+        String::new()
+    } else if channel == 4 && !show_alpha {
+        hex_rgb(color)
+    } else {
+        wheel.mode.display(color, wheel.hsv(color), channel)
+    };
     wheel.draft = Some(Draft::new(channel, value));
 }
 
@@ -397,7 +558,10 @@ pub(crate) fn pointer(tree: &UiTree, point: [f32; 2], button: MouseButton, event
     }
     if !commit(state, app) { return true; }
     state.color_wheel.notice = None;
-    if super::hdr::command(&id, state, app) { return true; }
+    if super::hdr::command(&id, state, app) {
+        state.color_wheel.drag_hdr_gain = None;
+        return true;
+    }
     if id == "ColorSample" { state.color_wheel.sampling = true; }
     if let Some(i) = field { focus(state, app, i); }
     if let Some((_, _, mode)) = Mode::OPTIONS.into_iter().find(|(button, _, _)| *button == id) {
@@ -422,9 +586,15 @@ pub(crate) fn pointer(tree: &UiTree, point: [f32; 2], button: MouseButton, event
         apply(state, app, sw, RGBA);
     }
     let Some(rect) = find_named_rect(tree, &id) else { return true };
-    let Some(drag) = drag_for_id(&id, rect, x, y, super::hdr::is_hdr_target_in(state, app)) else { return true };
+    let hdr_enabled = super::hdr::is_hdr_target_in(state, app);
+    let Some(drag) = drag_for_id(&id, rect, x, y, hdr_enabled) else { return true };
+    let raw = current_color(app, state);
+    let peak = raw[0].max(raw[1]).max(raw[2]);
+    state.color_wheel.drag_hdr_gain = (hdr_enabled && !matches!(drag, Drag::HdrEv) && peak.is_finite() && peak > 1.0).then_some(peak);
     crate::prefab_input::begin(state, app);
     crate::timeline_2d_actions::begin_color_drag(state);
+    crate::rule_tile_actions::begin_tint(state);
+    crate::lighting_2d_input::begin_color(state, app);
     begin_input_color_drag(app, state);
     state.color_wheel.drag = Some((drag, rect));
     motion(state, app, point);
@@ -544,7 +714,19 @@ fn field(tree: &mut UiTree, state: &EditorState, row: UiNodeId, rgba: [f32; 4], 
     let draft = wheel.draft.as_ref().filter(|d| d.channel == channel);
     let hsv = wheel.hsv(rgba);
     let mixed_value = if channel == 4 { "Mixed" } else { "—" };
-    let value = draft.map_or_else(|| if mixed { mixed_value.into() } else { wheel.mode.display(rgba, hsv, channel) }, |d| d.value.clone());
+    let show_alpha = supports_alpha(state.color_target.as_ref());
+    let value = draft.map_or_else(
+        || {
+            if mixed {
+                mixed_value.into()
+            } else if channel == 4 && !show_alpha {
+                hex_rgb(rgba)
+            } else {
+                wheel.mode.display(rgba, hsv, channel)
+            }
+        },
+        |d| d.value.clone(),
+    );
     let preedit = if draft.is_some() { wheel.ime_preedit.as_str() } else { "" };
     let preedit_cursor = if draft.is_some() { wheel.ime_preedit_cursor } else { None };
     let border = if draft.is_some_and(|d| d.parse(wheel.mode, rgba, hsv).is_err()) { pk::ERR }
@@ -561,22 +743,32 @@ fn field(tree: &mut UiTree, state: &EditorState, row: UiNodeId, rgba: [f32; 4], 
 }
 
 pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, app: &App, state: &EditorState, anchor: UiRect, win: [f32; 2]) {
-    let rgba = current_color(app, state);
+    let raw_rgba = current_color(app, state);
+    let hdr_enabled = super::hdr::is_hdr_target_in(state, app);
+    let rgba = if hdr_enabled {
+        let rgb = super::hdr::normalize_rgb([raw_rgba[0], raw_rgba[1], raw_rgba[2]]);
+        [rgb[0], rgb[1], rgb[2], raw_rgba[3]]
+    } else {
+        raw_rgba
+    };
     let wheel_state = &state.color_wheel;
     let mode = wheel_state.mode;
-    let mixed = mixed_channels(app, state, rgba);
-    let mixed_fields = mixed_numeric_channels(app, state, rgba, mixed);
+    let mixed = mixed_channels(app, state, raw_rgba);
+    let mixed_fields = mixed_numeric_channels(app, state, raw_rgba, mixed);
     let field_error = wheel_state.field_error(rgba);
     let w = (win[0] - 12.0).clamp(160.0, 256.0);
     let row_h = (win[1] / 14.0).clamp(16.0, 20.0);
     let gap = 4.0;
-    let hdr_enabled = super::hdr::is_hdr_target_in(state, app);
-    let fixed = 60.0 + 8.0 * row_h + 10.0 * gap + 16.0 + if hdr_enabled { 48.0 } else { 0.0 };
+    let show_alpha = supports_alpha(state.color_target.as_ref());
+    let row_count = if show_alpha { 8.0 } else { 7.0 };
+    let gap_count = if show_alpha { 10.0 } else { 9.0 };
+    let fixed = 60.0 + row_count * row_h + gap_count * gap + 16.0 + if hdr_enabled { 48.0 } else { 0.0 };
     let size = (w - 16.0).min((win[1] - fixed - gap - 12.0).max(0.0));
     let show_wheel = size >= 64.0;
     let h = fixed + if show_wheel { size + gap } else { 0.0 };
-    let left = find_named_rect(tree, "InspectorBody").map_or(anchor.x, |body| body.x);
-    let position = [(left - w - 8.0).clamp(6.0, (win[0] - w - 6.0).max(6.0)), (anchor.y - h * 0.3).clamp(6.0, (win[1] - h - 6.0).max(6.0))];
+    let body = super::active_inspector_rect(tree, state);
+    let pop_x = super::place_popover_x(body, anchor, w, win[0]);
+    let position = [pop_x, (anchor.y - h * 0.3).clamp(6.0, (win[1] - h - 6.0).max(6.0))];
     let pop = tree.spawn("ColorPickerPopover", WidgetKind::Panel, UiStyle { width: Some(w), height: Some(h), absolute_pos: Some(position),
         popup: true, padding: 8.0, gap, fill_color: pk::POPOVER, border_color: pk::INPUT_BORDER,
         border_width: 1.0, corner_radius: 4.0, shadow_blur: 16.0, ..Default::default() });
@@ -594,7 +786,7 @@ pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, app: &App, state: &Edito
         let spacer = kit::text_grow(tree, "ColorPicker::spacer", "", 11.0, pk::TEXT, FontKind::Sans);
         tree.add_child(header, spacer);
     } else {
-        let label = kit::text_grow(tree, "ColorPicker::title", "Color", 12.5, pk::HI, FontKind::SansSemibold);
+        let label = kit::text_grow(tree, "ColorPicker::title", title_for_target(state.color_target.as_ref()), 12.5, pk::HI, FontKind::SansSemibold);
         tree.add_child(header, label);
         #[cfg(windows)] {
             let sample = kit::icon_btn(tree, state, "ColorSample", ic::CROSSHAIR, 22.0, 15.0, state.color_wheel.sampling, pk::TEXT);
@@ -631,6 +823,7 @@ pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, app: &App, state: &Edito
     tree.add_child(pop, mode_row);
     let (tags, titles) = mode.channels();
     for (i,id) in TRACKS.into_iter().enumerate() {
+        if !show_alpha && i == 3 { continue; }
         let line = kit::row(tree, format!("{id}_Row"), row_h, 6.0, [0.0; 2]);
         let tag = kit::text(tree, format!("{id}::label"), tags[i], 11.0, pk::TEXT, FontKind::Sans, Some(12.0));
         let track = tree.spawn(id, WidgetKind::ViewportSlot { view_id: gpu::WHEEL + 1 + i as u32, title: titles[i].into() },
@@ -641,16 +834,17 @@ pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, app: &App, state: &Edito
         tree.add_child(pop, line);
     }
     let line = kit::row(tree, "ColorPicker::hexRow", row_h, 5.0, [0.0; 2]);
-    let tag = kit::text_grow(tree, "ColorPicker::hex", "Hex RGBA", 11.0, pk::TEXT, FontKind::Sans);
+    let hex_label = if show_alpha { "Hex RGBA" } else { "Hex RGB" };
+    let tag = kit::text_grow(tree, "ColorPicker::hex", hex_label, 11.0, pk::TEXT, FontKind::Sans);
     tree.add_child(line, tag);
     field(tree, state, line, rgba, 4, mixed.contains(&true));
     tree.add_child(pop, line);
     if hdr_enabled {
-        super::hdr::attach_ev_bar(tree, state, pop, [rgba[0], rgba[1], rgba[2]], w - 16.0);
+        super::hdr::attach_ev_bar(tree, state, pop, [raw_rgba[0], raw_rgba[1], raw_rgba[2]], w - 16.0);
     }
     let error = field_error.or(wheel_state.notice).or(wheel_state.palette.read_error());
     let hint = if wheel_state.sampling { "Click a pixel inside the Editor." }
-        else if mode == Mode::Hsv { "H 0–360° · S/V/A 0–100%" }
+        else if mode == Mode::Hsv { if show_alpha { "H 0–360° · S/V/A 0–100%" } else { "H 0–360° · S/V 0–100%" } }
         else if !wheel_state.palette.colors.is_empty() { "Ctrl+click to select saved swatches." }
         else { "" };
     let notice = tree.spawn("ColorPicker::notice", WidgetKind::Label { text: error.unwrap_or(hint).into(), font_size: 10.5 },

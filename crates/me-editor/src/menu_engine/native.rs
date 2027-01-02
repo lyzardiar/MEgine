@@ -31,7 +31,11 @@ pub(super) fn fit_rows(
     if scroll.max == 0.0 {
         return 0.0;
     }
-    let children = node.children.clone();
+    let raw_children = node.children.clone();
+    let children: Vec<_> = raw_children
+        .into_iter()
+        .filter(|&id| tree.get(id).is_some_and(|n| !n.name.ends_with("::scroll_thumb")))
+        .collect();
     if let Some(focus) = state.menu_navigation.focus.as_deref() {
         let mut top = 4.0;
         for &child in &children {
@@ -49,12 +53,32 @@ pub(super) fn fit_rows(
         }
     }
     let mut top = 4.0 - scroll.offset;
+    let row_w = (width - 14.0).max(1.0);
     for child in children {
         let style = &mut tree.get_mut(child).unwrap().style;
         style.absolute_pos = Some([4.0, top]);
-        style.width = Some((width - 8.0).max(1.0));
+        style.width = Some(row_w);
         top += style.height.unwrap_or_default();
     }
+    let track_h = (height - 8.0).max(12.0);
+    let thumb_h = (track_h * (height / content.max(1.0))).clamp(18.0, track_h);
+    let frac = (scroll.offset / scroll.max).clamp(0.0, 1.0);
+    let thumb_y = 4.0 + (track_h - thumb_h) * frac;
+    let card_name = tree.get(card).map(|n| n.name.clone()).unwrap_or_default();
+    let thumb = tree.spawn(
+        format!("{card_name}::scroll_thumb"),
+        me_ui::WidgetKind::Panel,
+        me_ui::UiStyle {
+            width: Some(4.0),
+            height: Some(thumb_h),
+            corner_radius: 2.0,
+            fill_color: crate::theme_ext::pk::MUTED,
+            absolute_pos: Some([width - 6.0, thumb_y]),
+            hit_test_transparent: true,
+            ..Default::default()
+        },
+    );
+    tree.add_child(card, thumb);
     scroll.offset
 }
 

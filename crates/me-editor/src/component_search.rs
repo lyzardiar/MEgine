@@ -22,6 +22,7 @@ pub(crate) struct Search {
     index: Option<usize>,
     navigating: bool,
     first: usize,
+    last_visible: std::cell::Cell<(usize, usize, usize)>,
     displayed: std::cell::RefCell<Option<Option<String>>>,
     assets: std::sync::OnceLock<Vec<MenuEntry>>,
 }
@@ -97,6 +98,7 @@ fn edited(state: &mut EditorState) {
     state.component_search.assets.take();
     state.component_search.navigating = false;
     state.component_search.first = 0;
+    state.component_search.last_visible.set((0, 0, 0));
     state.component_search.index = (!state.component_search.query.is_empty()).then_some(0);
     state.submenu_id = None;
     state.menu_navigation.reset();
@@ -146,7 +148,7 @@ fn current(results: &[MenuEntry], index: Option<usize>) -> usize {
     index.filter(|index| *index < results.len()).or_else(|| results.iter().position(|entry| enabled_id(entry).is_some())).unwrap_or(0)
 }
 
-fn filtering(search: &Search) -> bool { search.index.is_some() || !search.query.trim().is_empty() }
+pub(crate) fn filtering(search: &Search) -> bool { search.index.is_some() || !search.query.trim().is_empty() }
 
 pub(crate) fn presentation(state: &EditorState, entries: Vec<MenuEntry>, height: f32) -> (Vec<MenuEntry>, Option<String>) {
     let search = &state.component_search;
@@ -167,6 +169,7 @@ pub(crate) fn entries(state: &EditorState, app: &App) -> (Vec<MenuEntry>, Option
     let search = &state.component_search;
     if stale_targets(state) { return (vec![item_ex("AddComp_Unavailable", None, "Inspector target changed", "", false, false)], None); }
     if state.open_menu == OpenMenu::AddComponent && !filtering(search) {
+        search.last_visible.set((0, 0, 0));
         let enabled = state.inspected_entity().is_some() || state.inspected_entities().len() > 1;
         let mut tree = crate::menus::build_component_menu_tree(state, app, enabled);
         prepend_recent_group(state, &mut tree);
@@ -174,6 +177,7 @@ pub(crate) fn entries(state: &EditorState, app: &App) -> (Vec<MenuEntry>, Option
     }
     let results = results(state, app);
     if results.is_empty() {
+        search.last_visible.set((0, 0, 0));
         let message = match state.open_menu {
             OpenMenu::AddComponent => "No matching components",
             OpenMenu::MeshPick => "No matching meshes",
@@ -185,7 +189,9 @@ pub(crate) fn entries(state: &EditorState, app: &App) -> (Vec<MenuEntry>, Option
     }
     let focus = results.get(current(&results, search.index)).and_then(enabled_id).map(str::to_owned);
     let first = visible_start(&results, search);
-    (results[first..(first + VISIBLE).min(results.len())].to_vec(), focus)
+    let end = (first + VISIBLE).min(results.len());
+    search.last_visible.set((first, end, results.len()));
+    (results[first..end].to_vec(), focus)
 }
 
 fn results<'a>(state: &'a EditorState, app: &App) -> std::borrow::Cow<'a, [MenuEntry]> {
@@ -226,9 +232,43 @@ fn visible_start(results: &[MenuEntry], search: &Search) -> usize {
     first.min(results.len().saturating_sub(VISIBLE))
 }
 
+pub(crate) fn scroll_thumb(state: &EditorState) -> Option<(usize, usize, usize)> {
+    let (first, end, total) = state.component_search.last_visible.get();
+    (total > VISIBLE && end > first).then_some((first, end - first, total))
+}
+
+pub(crate) fn wheel_no_app(state: &mut EditorState, delta: f32) {
+    if !active(state.open_menu) || !delta.is_finite() || delta == 0.0 { return; }
+    if state.open_menu == OpenMenu::AddComponent && !filtering(&state.component_search) {
+        let max_scroll = state.menu_navigation.main_scroll_max.get();
+        if max_scroll > 0.0 {
+            state.inspector_pro.main_menu_scroll =
+                (state.inspector_pro.main_menu_scroll - delta * 36.0).clamp(0.0, max_scroll);
+        }
+        return;
+    }
+    let total = state.component_search.last_visible.get().2;
+    if total <= VISIBLE { return; }
+    let step = delta.abs().ceil().copysign(-delta) as isize;
+    let max_first = total.saturating_sub(VISIBLE);
+    let first = state.component_search.first.saturating_add_signed(step).min(max_first);
+    state.component_search.first = first;
+    state.component_search.navigating = true;
+    state.component_search.index = Some(first);
+    state.component_search.displayed.get_mut().take();
+}
+
 pub(crate) fn wheel(state: &mut EditorState, app: &App, tree: &UiTree, [x, y]: [f32; 2], delta: f32) -> bool {
     if !active(state.open_menu) || crate::controls_ctx::region_at(tree, x, y, &["ActivePopoverMenu"]).is_none() { return false; }
-    if state.open_menu == OpenMenu::AddComponent && !filtering(&state.component_search) || delta == 0.0 { return true; }
+    if !delta.is_finite() || delta == 0.0 { return true; }
+    if state.open_menu == OpenMenu::AddComponent && !filtering(&state.component_search) {
+        let max_scroll = state.menu_navigation.main_scroll_max.get();
+        if max_scroll > 0.0 {
+            state.inspector_pro.main_menu_scroll =
+                (state.inspector_pro.main_menu_scroll - delta * 36.0).clamp(0.0, max_scroll);
+        }
+        return true;
+    }
     let results = results(state, app);
     let search = &state.component_search;
     let first = visible_start(&results, search).saturating_add_signed(delta.abs().ceil().copysign(-delta) as isize).min(results.len().saturating_sub(VISIBLE));
@@ -299,6 +339,13 @@ fn prepend_recent_group(state: &EditorState, tree: &mut Vec<MenuEntry>) {
 
 pub(crate) fn key(code: Option<KeyCode>, entered: Option<&str>, ctrl: bool, alt: bool, shift: bool, state: &mut EditorState, app: &mut App, renderer: Option<&mut me_render::SceneRenderer>) -> bool {
     if !active(state.open_menu) { return false; }
+    if state.open_menu == OpenMenu::AddComponent
+        && !filtering(&state.component_search)
+        && state.submenu_id.is_some()
+        && let Some(nav_code @ (KeyCode::ArrowUp | KeyCode::ArrowDown | KeyCode::ArrowLeft | KeyCode::ArrowRight | KeyCode::Home | KeyCode::End | KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Escape)) = code
+    {
+        return crate::menu_engine::navigation::key(state, app, nav_code, true, false, renderer);
+    }
     let list_edge = state.component_search.navigating && !ctrl && !alt && !shift && matches!(code, Some(KeyCode::Home | KeyCode::End));
     match code {
         Some(KeyCode::Escape) => state.close_menus(),
@@ -316,6 +363,46 @@ pub(crate) fn key(code: Option<KeyCode>, entered: Option<&str>, ctrl: bool, alt:
             state.component_search.edit.move_caret(&state.component_search.query, kit::text_move_from_key(code).unwrap(), shift);
         }
         Some(KeyCode::ArrowUp | KeyCode::ArrowDown | KeyCode::PageUp | KeyCode::PageDown | KeyCode::Home | KeyCode::End | KeyCode::Enter | KeyCode::NumpadEnter) => {
+            if state.open_menu == OpenMenu::AddComponent && !filtering(&state.component_search) {
+                let enabled_flag = state.inspected_entity().is_some() || state.inspected_entities().len() > 1;
+                let mut tree = crate::menus::build_component_menu_tree(state, app, enabled_flag);
+                prepend_recent_group(state, &mut tree);
+                let rows: Vec<String> = tree.iter().filter_map(|entry| match entry {
+                    MenuEntry::Item { id, enabled: true, .. } => Some(id.clone()),
+                    MenuEntry::Submenu { id, enabled: true, children, .. } if !children.is_empty() => {
+                        Some(format!("MenuSub_{id}"))
+                    }
+                    _ => None,
+                }).collect();
+                if rows.is_empty() { return true; }
+                let current_pos = state.menu_navigation.focus.as_deref()
+                    .and_then(|f| rows.iter().position(|r| r == f));
+                match code {
+                    Some(KeyCode::Enter | KeyCode::NumpadEnter) => {
+                        if let Some(pos) = current_pos {
+                            let target = rows[pos].clone();
+                            if let Some(sub_id) = target.strip_prefix("MenuSub_") {
+                                crate::menu_engine::navigation::open(state, 0, sub_id);
+                            } else {
+                                dispatch(&target, state, app, renderer);
+                            }
+                        }
+                    }
+                    _ => {
+                        let last = rows.len() - 1;
+                        let next_pos = match code {
+                            Some(KeyCode::Home) => 0,
+                            Some(KeyCode::End) => last,
+                            Some(KeyCode::PageUp) => current_pos.unwrap_or(0).saturating_sub(VISIBLE),
+                            Some(KeyCode::PageDown) => (current_pos.unwrap_or(0) + VISIBLE).min(last),
+                            Some(KeyCode::ArrowUp) => current_pos.and_then(|i| i.checked_sub(1)).unwrap_or(last),
+                            _ => current_pos.map_or(0, |i| (i + 1) % rows.len()),
+                        };
+                        state.menu_navigation.focus = Some(rows[next_pos].clone());
+                    }
+                }
+                return true;
+            }
             let results = results(state, app);
             let enabled: Vec<_> = results.iter().enumerate().filter_map(|(index, entry)| enabled_id(entry).map(|id| (index, id))).collect();
             if enabled.is_empty() { return true; }
@@ -396,13 +483,36 @@ pub(crate) fn input(tree: &mut UiTree, state: &EditorState, menu: UiNodeId, widt
     let mut edit = search.edit.clone();
     edit.set_preedit(&state.ime_preedit, search.preedit_cursor, Default::default());
     let display = edit.display(&search.query, Default::default(), true);
+    let (first, end, total) = search.last_visible.get();
+    let badge = (filtering(search) && total > 0).then(|| {
+        if total > VISIBLE {
+            format!("{}-{end}/{total}", first + 1)
+        } else if total == 1 {
+            "1 match".into()
+        } else {
+            format!("{total} matches")
+        }
+    });
+    let badge_w = badge.as_deref().map_or(0.0, |text| kit::measure(text, 10.0, me_ui::FontKind::Sans) + 10.0);
     let id = tree.spawn(INPUT, WidgetKind::Panel, UiStyle {
-        direction: me_ui::FlexDir::Row, height: Some(HEIGHT), flex_shrink: 0.0, pad: Some([6.0, 0.0, 6.0, 0.0]),
+        direction: me_ui::FlexDir::Row, align_items: Some(me_ui::Align::Center), height: Some(HEIGHT), flex_shrink: 0.0, pad: Some([6.0, 0.0, 6.0, 0.0]),
         corner_radius: 4.0, border_width: 1.0, border_color: crate::theme_ext::pk::PINK,
         fill_color: crate::theme_ext::pk::INPUT, ..Default::default()
     });
-    let line = kit::editable_line(tree, INPUT, hint, &display, (width - 20.0).max(1.0), &search.scroll_x, true);
+    let line = kit::editable_line(tree, INPUT, hint, &display, (width - 20.0 - badge_w).max(1.0), &search.scroll_x, true);
     tree.add_child(id, line);
+    if let Some(badge_text) = badge {
+        let count_lbl = kit::text(
+            tree,
+            "AddCompSearchCount",
+            &badge_text,
+            10.0,
+            crate::theme_ext::pk::MUTED,
+            me_ui::FontKind::Sans,
+            None,
+        );
+        tree.add_child(id, count_lbl);
+    }
     tree.add_child(menu, id);
 }
 
