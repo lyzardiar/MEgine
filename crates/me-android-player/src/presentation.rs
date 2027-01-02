@@ -1,7 +1,8 @@
-use std::{collections::{BTreeMap, BTreeSet}, sync::Arc, time::Instant};
+use std::{collections::{BTreeMap, BTreeSet, HashMap}, sync::Arc, time::Instant};
 
 use me_app::{App, CorePlugin};
 use me_asset::{AssetError, AssetMeta, CookedTexture, CookedTextureFormat, FontAssetIndex, ImporterKind, MipSlice};
+use me_base::AssetGuid;
 use me_audio::{AudioDeviceStatus, AudioEngine, AudioPlugin};
 use me_ecs::{Mut, World};
 use me_gpu::{GlyphAtlas, GpuDevice, OrderedPrimitive, wgpu};
@@ -42,7 +43,7 @@ pub(crate) struct Presentation {
     mesh_textures: MeshTextures,
     static_meshes: StaticMeshes,
     atlas: GlyphAtlas,
-    sprites: BTreeMap<SpriteReference, me_render::SpriteTexture>,
+    sprites: SceneSprites,
     primitives: Vec<OrderedPrimitive>,
     contacts: CanvasTouchInput<DeviceId>,
     input_started: Instant,
@@ -53,6 +54,8 @@ pub(crate) struct Presentation {
     render_textures: me_ui_bridge::render_texture::RenderTextureFrame,
     render_texture_index: me_asset::RenderTextureAssetIndex,
 }
+
+type SceneSprites = HashMap<(Option<AssetGuid>, u32), HashMap<String, me_render::SpriteTexture>>;
 
 impl Presentation {
     pub fn new(gpu: Arc<GpuDevice>, format: wgpu::TextureFormat, mut boot: BootAssets,
@@ -109,7 +112,9 @@ impl Presentation {
             viewport.target_size = size;
             viewport.max_texture_side = limit;
         }
-        self.app.world.resource_mut::<ExtractedScene>().aspect = size[0] as f32 / size[1] as f32;
+        if size[0] > 0 && size[1] > 0 {
+            self.app.world.resource_mut::<ExtractedScene>().aspect = size[0] as f32 / size[1] as f32;
+        }
         if let Some(dt) = dt {
             me_ui_bridge::submit_game_touch_input(&mut self.app.world);
             self.app.tick(dt);
@@ -135,26 +140,38 @@ impl Presentation {
         }
         let viewport = CanvasViewport::from_target(size[0], size[1], dpr);
         let frame = self.app.world.resource::<me_app::Time>().frame_count;
-        let scene = self.app.world.resource::<ExtractedScene>().clone();
         if let Some(mut pending) = self.app.world.get_resource_mut::<me_scene::PendingReflectionProbeRenders>() {
             for entity in pending.take() {
                 self.renderer.request_reflection_probe_render(entity);
             }
         }
-        self.renderer.step_realtime_reflection_probes(&scene);
+        let renderer = &mut self.renderer;
+        let gpu = &self.gpu;
+        let atlas = &mut self.atlas;
         let sprites = &self.sprites;
-        self.render_textures.prepare(&mut self.app.world, &scene, &mut self.renderer, &self.gpu, &mut self.atlas,
-            |guid, path, slice_id| sprites.get(&SpriteReference { guid, path: path.into(), slice_id }).copied(), &self.render_texture_index, frame, true, None, viewport);
-        let view = self.canvas_view(viewport);
-        self.app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| { canvas.layout_frame(world, view); });
-        let canvas = self.app.world.resource::<CanvasRuntime>();
-        let frame = canvas.frame();
-        self.primitives.clear();
-        frame.prepare_font_atlas(&self.gpu, &mut self.atlas);
-        frame.with_layout_text(|text| canvas.append_primitives(&self.app.world, &self.gpu, &mut self.atlas, text,
-            |guid, path, slice_id| self.sprites.get(&SpriteReference { guid, path: path.into(), slice_id }).copied(), &mut self.primitives));
-        self.renderer.render_frame_with_draws(self.app.world.resource::<ExtractedScene>(), target,
-            CanvasDraw { primitives: &self.primitives, glyph_atlas: Some(&self.atlas) });
+        let render_textures = &mut self.render_textures;
+        let render_texture_index = &self.render_texture_index;
+        let primitives = &mut self.primitives;
+        let safe_area = self.safe_area;
+        let max_texture_side = gpu.device.limits().max_texture_dimension_2d;
+        self.app.world.resource_scope(|world, scene: Mut<ExtractedScene>| {
+            renderer.step_realtime_reflection_probes(&scene);
+            let resolve = |guid, path: &str, slice_id| {
+                sprites.get(&(guid, slice_id)).and_then(|paths| paths.get(path)).copied()
+            };
+            render_textures.prepare(world, &scene, renderer, gpu, atlas,
+                resolve, render_texture_index, frame, true, None, viewport);
+            let view = CanvasView::from_extracted(ANDROID_VIEW, viewport, &scene, max_texture_side)
+                .with_safe_area(safe_area, me_ui_bridge::ScreenOrientation::from_size(viewport.target_size));
+            world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| { canvas.layout_frame(world, view); });
+            let canvas = world.resource::<CanvasRuntime>();
+            let frame = canvas.frame();
+            primitives.clear();
+            frame.prepare_font_atlas(gpu, atlas);
+            frame.with_layout_text(|text| canvas.append_primitives(world, gpu, atlas, text, resolve, primitives));
+            renderer.render_frame_with_draws(&scene, target,
+                CanvasDraw { primitives, glyph_atlas: Some(atlas) });
+        });
     }
 
     pub fn click_count(&self) -> u64 {
@@ -241,14 +258,14 @@ impl Drop for Presentation {
 }
 
 fn load_sprites(world: &mut World, renderer: &mut SceneRenderer, vfs: Arc<Vfs>, paths: &[String],
-    mut texture_payload: BTreeMap<String, String>) -> Result<BTreeMap<SpriteReference, me_render::SpriteTexture>, String> {
+    mut texture_payload: BTreeMap<String, String>) -> Result<SceneSprites, String> {
     let mut references: BTreeSet<_> = world.query::<&UiImage>().iter(world)
         .map(|image| SpriteReference { guid: image.sprite_guid, path: image.sprite_path.clone(), slice_id: image.sprite_slice_id }).collect();
     references.extend(world.query::<&SpriteRenderer>().iter(world).filter(|sprite| sprite.enabled)
         .map(|sprite| SpriteReference { guid: sprite.sprite_guid, path: sprite.sprite_path.clone(), slice_id: sprite.sprite_slice_id }));
     references.extend(world.resource::<AnimationRuntime2D>().assets().sprite_references().iter().cloned());
     references.retain(|reference| !reference.is_empty());
-    if references.is_empty() && me_ui_bridge::canvas_sprite_swap::CanvasSpriteSwapAssets::references(world).is_empty() { return Ok(BTreeMap::new()); }
+    if references.is_empty() && me_ui_bridge::canvas_sprite_swap::CanvasSpriteSwapAssets::references(world).is_empty() { return Ok(HashMap::new()); }
 
     let mut textures = BTreeMap::new();
     for path in paths {
@@ -267,11 +284,13 @@ fn load_sprites(world: &mut World, renderer: &mut SceneRenderer, vfs: Arc<Vfs>, 
         renderer.bind_sprite_asset(sprite);
         Ok(sprite)
     });
-    references.into_iter().map(|reference| {
+    let mut loaded = SceneSprites::new();
+    for reference in references {
         let sprite = assets.resolve(renderer, &reference)?;
         renderer.bind_sprite_asset(sprite);
-        Ok((reference, sprite.texture))
-    }).collect()
+        loaded.entry((reference.guid, reference.slice_id)).or_default().insert(reference.path, sprite.texture);
+    }
+    Ok(loaded)
 }
 
 fn decode_texture(bytes: &[u8]) -> Result<CookedTexture, AssetError> {

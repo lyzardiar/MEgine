@@ -23,6 +23,7 @@ pub struct NativeCanvasInput {
     touches: CanvasTouchInput<DeviceId>,
     touch_view: Option<(u64, [u32; 2])>,
     gamepads: NativeGamepads,
+    pads: Vec<(GamepadId, me_platform::GamepadState)>,
     focused: bool,
     reset_gamepads: bool,
     awaiting_neutral: HashSet<GamepadId>,
@@ -190,17 +191,17 @@ impl NativeCanvasInput {
         let events = std::mem::take(&mut self.pending);
         let paste = window.filter(|_| events.iter().any(|(event, _)| matches!(event, CanvasEvent::Key { key: KeyCode::V, phase: KeyPhase::Down, modifiers }
             if modifiers.ctrl && !modifiers.alt && !modifiers.super_key))).and_then(clipboard::read);
-        let mut pads = Vec::new();
+        self.pads.clear();
         if self.focused && window.is_some() {
             let samples = self.gamepads.poll();
             let neutral = me_platform::GamepadState::is_neutral;
             if std::mem::take(&mut self.reset_gamepads) {
                 self.awaiting_neutral = samples.iter().filter(|(_, state)| state.connected && !neutral(state)).map(|(id, _)| *id).collect();
             }
-            pads.extend(samples.iter().copied().filter(|(id, _)| !self.awaiting_neutral.contains(id)));
+            self.pads.extend(samples.iter().copied().filter(|(id, _)| !self.awaiting_neutral.contains(id)));
             self.awaiting_neutral.retain(|id| samples.iter().any(|(present, state)| present == id && state.connected && !neutral(state)));
         }
-        if let Some(text) = canvas.apply_native_frame(app, events, dt, &pads, paste, dispatch)?
+        if let Some(text) = canvas.apply_native_frame(app, events, dt, &self.pads, paste, dispatch)?
             && let Some(window) = window { clipboard::write(window, &text); }
         if self.locked && let Some(mut input) = app.world.get_resource_mut::<me_script::ScriptGameInput>() {
             input.add_cursor_delta(std::mem::take(&mut self.motion));

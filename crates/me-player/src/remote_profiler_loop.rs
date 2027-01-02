@@ -51,6 +51,7 @@ pub(crate) struct RemoteProfilerLoop {
     pending: PendingFrameEmitter,
     frame_no: u64,
     last_session_id: u64,
+    consecutive_lost: u32,
 }
 
 impl RemoteProfilerLoop {
@@ -63,6 +64,7 @@ impl RemoteProfilerLoop {
             pending: PendingFrameEmitter::default(),
             frame_no: 1,
             last_session_id: 0,
+            consecutive_lost: 0,
         }
     }
 
@@ -125,6 +127,7 @@ impl RemoteProfilerLoop {
         now: Instant,
         delta: f32,
     ) -> Result<RedrawOutcome, String> {
+        let delta = crate::window_app::sanitize_frame_delta(delta);
         let mut prof_timer = self.begin_frame(gpu, now);
         if presentation.advance_scene(app)? {
             canvas.refresh(app);
@@ -194,10 +197,31 @@ impl RemoteProfilerLoop {
         presentation: &mut Presentation,
         capture: Option<&mut NativeWindowCapture>,
     ) -> Result<bool, String> {
-        let frame_opt = match crate::native_surface::acquire(gpu, surface) {
-            wgpu::CurrentSurfaceTexture::Success(f)
-            | wgpu::CurrentSurfaceTexture::Suboptimal(f) => Some(f),
-            _ => None,
+        let (frame_opt, reconfigure) = match crate::native_surface::acquire(gpu, surface) {
+            wgpu::CurrentSurfaceTexture::Success(f) => {
+                self.consecutive_lost = 0;
+                (Some(f), false)
+            }
+            wgpu::CurrentSurfaceTexture::Suboptimal(f) => {
+                self.consecutive_lost = 0;
+                (Some(f), true)
+            }
+            wgpu::CurrentSurfaceTexture::Outdated => {
+                crate::native_surface::configure(gpu, surface, cfg);
+                (None, false)
+            }
+            wgpu::CurrentSurfaceTexture::Lost => {
+                self.consecutive_lost = self.consecutive_lost.saturating_add(1);
+                if self.consecutive_lost >= 8 {
+                    return Err("surface lost repeatedly".into());
+                }
+                crate::native_surface::configure(gpu, surface, cfg);
+                (None, false)
+            }
+            wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => (None, false),
+            wgpu::CurrentSurfaceTexture::Validation => {
+                return Err("surface validation failed".to_owned());
+            }
         };
         let mut timer = timer;
         if let Some(t) = timer.as_deref_mut() {
@@ -229,6 +253,9 @@ impl RemoteProfilerLoop {
             t.mark(4, Instant::now());
         }
         gpu.queue.present(frame);
+        if reconfigure {
+            crate::native_surface::configure(gpu, surface, cfg);
+        }
         if let Some(t) = timer && let Some(server) = &self.server {
             t.mark(5, Instant::now());
             let total_ms: f32 = t.cpu_stages.into_iter().flatten().sum();

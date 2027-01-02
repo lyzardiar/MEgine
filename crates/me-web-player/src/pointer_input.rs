@@ -497,4 +497,33 @@ mod tests {
             assert!(queue.take(viewport()).is_empty());
         }
     }
+
+    #[test]
+    fn wheel_mouse_left_and_mouse_cancelled_preserve_viewport_and_host_gating() {
+        let mut queue = PointerQueue::default();
+        let vp = viewport();
+        queue.take(vp);
+        let wheel = me_ui_bridge::CanvasWheelSample {
+            pointer_id: MOUSE_POINTER_ID,
+            position: [12.0, 24.0],
+            delta: me_ui_bridge::CanvasWheelDelta::Lines([0.0, 1.0]),
+            shift: false,
+            time: 5,
+        };
+        queue.push_wheel(wheel);
+        queue.mouse_left();
+        assert!(queue.push(pointer("mouse", 1, Down)));
+        assert!(!queue.push(DomPointerSample { lost_capture: true, ..pointer("mouse", 1, Cancel) }));
+        let mut entries = queue.take(vp);
+        assert!(matches!(entries.pop_front(), Some(QueuedInput::Wheel(sample, event_vp)) if sample.time == 5 && event_vp == vp));
+        assert!(matches!(entries.pop_front(), Some(QueuedInput::MouseLeft)));
+        assert!(matches!(entries.pop_front(), Some(QueuedInput::Mouse(sample, event_vp, _)) if sample.action == PointerAction::Press(MouseButton::Left) && event_vp == vp));
+        assert!(matches!(entries.pop_front(), Some(QueuedInput::MouseCancelled(sample, event_vp, held)) if sample.action == PointerAction::Cancel && event_vp == vp && held == 1));
+        assert!(entries.is_empty());
+
+        queue.update_host(Some(false), None, 6);
+        queue.take(vp);
+        queue.push_wheel(wheel);
+        assert!(queue.take(vp).is_empty());
+    }
 }

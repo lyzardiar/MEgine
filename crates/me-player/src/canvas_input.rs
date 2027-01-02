@@ -129,8 +129,14 @@ impl CanvasInput {
     pub fn gamepad_stick(&mut self, axes: [f32; 2]) { self.pad.update(self.pad.pressed, Vec2::from_array(axes)); }
 
     pub fn nav_input(&self, dt: f32, pads: &[(GamepadId, GamepadState)], clipboard: Option<String>) -> CanvasNavInput {
-        let mut gamepads = pads.to_vec();
-        if self.pad.connected { gamepads.push((SCRIPT_GAMEPAD, self.pad)); }
+        let gamepads = if pads.is_empty() && !self.pad.connected {
+            Vec::new()
+        } else {
+            let mut gamepads = Vec::with_capacity(pads.len() + usize::from(self.pad.connected));
+            gamepads.extend_from_slice(pads);
+            if self.pad.connected { gamepads.push((SCRIPT_GAMEPAD, self.pad)); }
+            gamepads
+        };
         let mut modifiers = self.tab_modifiers.or(self.edge_modifiers).unwrap_or(self.raw.modifiers);
         modifiers.ctrl &= !modifiers.alt && !modifiers.super_key;
         let ime = &self.raw.ime;
@@ -199,17 +205,21 @@ impl CanvasInput {
             clean.typed_chars.clone_from(&raw.typed_chars);
         }
         if !consumption.ime { clean.ime.clone_from(&raw.ime); }
-        let gamepads = input.gamepads.into_iter().filter(|(id, _)| !consumption.hides_gamepad(*id)).map(|(id, mut state)| {
-            for button in PAD_BUTTONS {
-                if consumption.consumes_gamepad_button(id, button) {
-                    state.pressed.remove(button);
-                    state.just_pressed.remove(button);
-                    state.just_released.remove(button);
+        let gamepads = if input.gamepads.is_empty() {
+            Vec::new()
+        } else {
+            input.gamepads.into_iter().filter(|(id, _)| !consumption.hides_gamepad(*id)).map(|(id, mut state)| {
+                for button in PAD_BUTTONS {
+                    if consumption.consumes_gamepad_button(id, button) {
+                        state.pressed.remove(button);
+                        state.just_pressed.remove(button);
+                        state.just_released.remove(button);
+                    }
                 }
-            }
-            if consumption.consumes_left_stick(id) { state.left_stick = Vec2::ZERO; }
-            (id, state)
-        }).collect();
+                if consumption.consumes_left_stick(id) { state.left_stick = Vec2::ZERO; }
+                (id, state)
+            }).collect()
+        };
         if consumption.ime { self.raw.ime = Default::default(); }
         self.raw.begin_frame();
         self.pressed.clear();
@@ -225,8 +235,14 @@ impl CanvasInput {
     }
 }
 
-fn unique_samples<T: Copy + Eq + std::hash::Hash>(a: impl Iterator<Item = T>, b: impl Iterator<Item = T>, c: impl Iterator<Item = T>) -> std::collections::HashSet<T> {
-    a.chain(b).chain(c).collect()
+fn unique_samples<T: Copy + Eq>(a: impl Iterator<Item = T>, b: impl Iterator<Item = T>, c: impl Iterator<Item = T>) -> Vec<T> {
+    let mut out = Vec::new();
+    for item in a.chain(b).chain(c) {
+        if !out.contains(&item) {
+            out.push(item);
+        }
+    }
+    out
 }
 
 fn was_down(down: bool, pressed: bool, released: bool) -> bool {

@@ -42,6 +42,8 @@ pub struct PlayerCanvas {
     action_frame: u64,
     action_frame_open: Cell<bool>,
     action_time: Duration,
+    routed_keys: HashSet<KeyCode>,
+    consumed_keys: HashSet<KeyCode>,
     #[cfg(any(test, feature = "qa-harness"))]
     trace: CanvasTrace,
     #[cfg(any(test, feature = "qa-harness"))]
@@ -64,6 +66,7 @@ impl PlayerCanvas {
     pub fn new(app: &mut App, width: u32, height: u32, dpi: f32, max_texture_side: u32) -> Result<Self, String> {
         let mut canvas = Self { viewport: CanvasViewport::from_target(0, 0, dpi), view_id: 1, max_texture_side, sample_time: 0,
             input: CanvasInput::default(), focused: true, actions: GameActionRuntime::default(), action_frame: 0, action_frame_open: Cell::new(false), action_time: Duration::ZERO,
+            routed_keys: HashSet::new(), consumed_keys: HashSet::new(),
             #[cfg(any(test, feature = "qa-harness"))]
             trace: CanvasTrace::default(),
             #[cfg(any(test, feature = "qa-harness"))]
@@ -180,8 +183,10 @@ impl PlayerCanvas {
         let action_session = app.world.contains_resource::<me_script::ScriptActionState>();
         let ordered_nav = action_session || events.iter().any(|(event, _)| matches!(event, CanvasEvent::Touch(touch) if touch.view_id.is_some()));
         let mut refresh = false;
-        let mut routed_keys = HashSet::new();
-        let mut consumed_keys = HashSet::new();
+        let mut routed_keys = std::mem::take(&mut self.routed_keys);
+        routed_keys.clear();
+        let mut consumed_keys = std::mem::take(&mut self.consumed_keys);
+        consumed_keys.clear();
         for (event, mut text) in events {
             match event {
                 CanvasEvent::Resize(width, height) => {
@@ -232,22 +237,32 @@ impl PlayerCanvas {
                 dispatch(&mut canvas, world);
                 canvas.end_nav_frame();
             });
+            self.routed_keys = routed_keys;
+            self.consumed_keys = consumed_keys;
             return Ok(None);
         }
         let input = self.input.nav_input(dt, pads, clipboard);
-        let (mut output, _previous, feedback) = app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| {
+        let (output, _previous, feedback) = app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| {
             let previous = canvas.focused_input().or_else(|| canvas.focused_entity());
-            let mut nav = input.clone();
-            nav.keys_just_pressed.retain(|key| !routed_keys.contains(key));
-            nav.keys_just_released.retain(|key| !routed_keys.contains(key));
-            let output = canvas.route_nav_samples_with_tooltip_dt(world, &nav, tooltip_dt, |runtime, world, _| dispatch(runtime, world));
+            let mut output = if routed_keys.is_empty() {
+                canvas.route_nav_samples_with_tooltip_dt(world, &input, tooltip_dt, |runtime, world, _| dispatch(runtime, world))
+            } else {
+                let mut nav = input.clone();
+                nav.keys_just_pressed.retain(|key| !routed_keys.contains(key));
+                nav.keys_just_released.retain(|key| !routed_keys.contains(key));
+                canvas.route_nav_samples_with_tooltip_dt(world, &nav, tooltip_dt, |runtime, world, _| dispatch(runtime, world))
+            };
             canvas.end_nav_frame();
-            let feedback = CanvasActionFeedback::from_canvas(&canvas, false, output.consumption.clone());
+            let consumption = std::mem::take(&mut output.consumption);
+            let feedback = CanvasActionFeedback::from_canvas(&canvas, false, consumption);
             (output, previous, feedback)
         });
         self.actions.sync_canvas(&mut app.world, action_input::evaluator, &feedback);
-        output.consumption.keys.extend(consumed_keys);
-        let published = self.input.publish(input, &output.consumption);
+        let mut consumption = feedback.nav;
+        consumption.keys.extend(consumed_keys.drain());
+        self.routed_keys = routed_keys;
+        self.consumed_keys = consumed_keys;
+        let published = self.input.publish(input, &consumption);
         #[cfg(any(test, feature = "qa-harness"))]
         {
             self.replay_input = (published.keyboard_pointer.scroll_delta.to_array(),
@@ -822,5 +837,34 @@ mod tests {
         assert_eq!(runtime.click_count(items[1]), 1);
         assert_eq!(runtime.click_count(items[2]), 0);
         assert_eq!(app.world.get::<RectTransform>(content), Some(&authored));
+    }
+
+    #[test]
+    fn player_canvas_reuses_key_sets_across_idle_frames() {
+        let mut app = crate::build_app(Path::new("."), None, None).unwrap();
+        let mut canvas = PlayerCanvas::new(&mut app, 320, 180, 1.0, 4096).unwrap();
+        canvas.refresh(&mut app);
+        // Idle frames must leave reusable key sets empty without allocating.
+        for _ in 0..3 {
+            assert!(canvas.apply_frame(&mut app, Vec::new(), 1.0 / 60.0, &[], None).unwrap().is_none());
+            assert!(canvas.routed_keys.is_empty());
+            assert!(canvas.consumed_keys.is_empty());
+            assert_eq!(canvas.routed_keys.capacity(), 0);
+            assert_eq!(canvas.consumed_keys.capacity(), 0);
+            canvas.finish_frame(&mut app);
+        }
+        // After routing a key edge, capacity is retained and cleared on subsequent idle frames.
+        let esc_down = CanvasEvent::Key {
+            key: KeyCode::Escape,
+            phase: KeyPhase::Down,
+            modifiers: me_platform::Modifiers::default(),
+        };
+        canvas.apply_frame(&mut app, vec![esc_down], 1.0 / 60.0, &[], None).unwrap();
+        let routed_cap = canvas.routed_keys.capacity();
+        assert!(routed_cap > 0);
+        assert!(canvas.apply_frame(&mut app, Vec::new(), 1.0 / 60.0, &[], None).unwrap().is_none());
+        assert!(canvas.routed_keys.is_empty());
+        assert!(canvas.consumed_keys.is_empty());
+        assert_eq!(canvas.routed_keys.capacity(), routed_cap);
     }
 }

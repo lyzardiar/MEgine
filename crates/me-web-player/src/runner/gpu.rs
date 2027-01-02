@@ -35,12 +35,12 @@ impl BrowserSurface {
         let issues = Arc::new(Mutex::new(DeviceIssues::default()));
         let errors = Arc::clone(&issues);
         gpu.device.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {
-            errors.lock().unwrap().errors.push(error.to_string());
+            errors.lock().unwrap_or_else(std::sync::PoisonError::into_inner).errors.push(error.to_string());
             notify(&errors);
         }));
         let lost = Arc::clone(&issues);
         gpu.device.set_device_lost_callback(move |reason, message| {
-            lost.lock().unwrap().lost = Some(format!("{reason:?}: {message}"));
+            lost.lock().unwrap_or_else(std::sync::PoisonError::into_inner).lost = Some(format!("{reason:?}: {message}"));
             notify(&lost);
         });
         let config = surface.get_default_config(&gpu.adapter, 1, 1)
@@ -55,12 +55,17 @@ impl BrowserSurface {
     }
 
     pub fn configure(&mut self, window: &Window, canvas: &HtmlCanvasElement, options: &BootOptions) {
-        let css = options.size().unwrap_or_else(|| [canvas.client_width().max(1) as u32, canvas.client_height().max(1) as u32]);
-        let dpr = options.dpr.unwrap_or_else(|| if options.size().is_some() { 1.0 } else { window.device_pixel_ratio().clamp(0.5, 4.0) });
-        let limit = self.gpu.device.limits().max_texture_dimension_2d;
-        let size = css.map(|value| (f64::from(value) * dpr).round().clamp(1.0, f64::from(limit)) as u32);
+        let css = options.size().unwrap_or_else(|| [canvas.client_width().max(0) as u32, canvas.client_height().max(0) as u32]);
+        let raw_dpr = options.dpr.unwrap_or_else(|| if options.size().is_some() { 1.0 } else { window.device_pixel_ratio() });
+        let dpr = if raw_dpr.is_finite() { raw_dpr.clamp(0.5, 4.0) } else { 1.0 };
         self.css = css;
         self.dpr = dpr;
+        if css[0] == 0 || css[1] == 0 {
+            self.size = [0, 0];
+            return;
+        }
+        let limit = self.gpu.device.limits().max_texture_dimension_2d;
+        let size = css.map(|value| (f64::from(value) * dpr).round().clamp(1.0, f64::from(limit)) as u32);
         if self.size != size {
             self.size = size;
             self.config.width = size[0];
@@ -71,15 +76,27 @@ impl BrowserSurface {
         }
     }
 
-    pub fn present(&self, draw: impl FnOnce(FrameTarget<'_>)) -> Result<(), BootFailure> {
-        let texture = match self.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(texture) | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => texture,
-            error => return Err(BootFailure::gpu("DeviceRequestFailed", "first_frame", format!("Acquire canvas texture: {error:?}"))),
+    pub fn present(&self, stage: &'static str, draw: impl FnOnce(FrameTarget<'_>)) -> Result<bool, BootFailure> {
+        if self.size[0] == 0 || self.size[1] == 0 {
+            return Ok(false);
+        }
+        let (texture, reconfigure) = match self.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(texture) => (texture, false),
+            wgpu::CurrentSurfaceTexture::Suboptimal(texture) => (texture, true),
+            wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => return Ok(false),
+            wgpu::CurrentSurfaceTexture::Outdated => {
+                self.surface.configure(&self.gpu.device, &self.config);
+                return Ok(false);
+            }
+            error => return Err(BootFailure::gpu("DeviceRequestFailed", stage, format!("Acquire canvas texture: {error:?}"))),
         };
         let view = texture.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(self.render_format), ..Default::default() });
         draw(FrameTarget { color: &view, depth: None, size: self.size, format: self.render_format });
         self.gpu.queue.present(texture);
-        Ok(())
+        if reconfigure {
+            self.surface.configure(&self.gpu.device, &self.config);
+        }
+        Ok(true)
     }
 
     pub fn adapter_info(&self) -> Value {

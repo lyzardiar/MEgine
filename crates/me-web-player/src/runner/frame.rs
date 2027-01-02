@@ -464,7 +464,9 @@ fn configure_view(app: &mut App, size: [u32; 2], max_texture_side: u32) {
         follow.target_size = size;
         follow.max_texture_side = max_texture_side;
     }
-    app.world.resource_mut::<ExtractedScene>().aspect = size[0] as f32 / size[1] as f32;
+    if size[0] > 0 && size[1] > 0 {
+        app.world.resource_mut::<ExtractedScene>().aspect = size[0] as f32 / size[1] as f32;
+    }
 }
 
 fn prepare_script_view(app: &mut App, view: WebCanvasView, max_texture_side: u32) {

@@ -165,10 +165,11 @@ impl Runner {
         }
         #[cfg(all(feature = "ui", feature = "script"))]
         hooks::flush_gamepad_vibration(&mut self.frame.app.world);
-        self.browser.present(|target| self.frame.draw(target))?;
+        if self.browser.present(stage, |target| self.frame.draw(target))? {
+            self.rendered += 1;
+        }
         #[cfg(feature = "audio")]
         if let Some(audio) = &mut self.audio { audio.play_pending(&mut self.frame.app.world); }
-        self.rendered += 1;
         Ok(())
     }
 
@@ -186,7 +187,7 @@ impl Runner {
     }
 
     fn check_device(&self) -> Result<(), BootFailure> {
-        let issues = self.browser.issues.lock().unwrap();
+        let issues = self.browser.issues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let ready = self.report["status"] == "Ready";
         let stage = if ready { "running" } else { "first_frame" };
         if let Some(reason) = &issues.lost {
@@ -212,7 +213,7 @@ impl Runner {
         self.report["rendered_frames"] = json!(self.rendered);
         self.report["fixed_steps"] = json!(self.steps);
         self.report["ui_click_count"] = json!(self.frame.click_count());
-        self.report["gpu_errors"] = json!(self.browser.issues.lock().unwrap().errors);
+        self.report["gpu_errors"] = json!(self.browser.issues.lock().unwrap_or_else(std::sync::PoisonError::into_inner).errors);
     }
 }
 

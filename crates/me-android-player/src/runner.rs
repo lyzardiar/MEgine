@@ -10,7 +10,7 @@ use winit::{application::ApplicationHandler, event::WindowEvent, event_loop::{Ac
     platform::android::EventLoopBuilderExtAndroid, window::{Window, WindowId}};
 
 use crate::{BootAssets, BootError, BootStage, ErrorCode, jni_bridge, logcat, presentation::Presentation,
-    report::LaunchReport, surface::Surface};
+    report::LaunchReport, surface::{Surface, SurfaceBlit}};
 
 pub fn run(app: AndroidApp, report: &mut LaunchReport) -> Result<(), BootError> {
     let mut builder = EventLoop::builder();
@@ -68,12 +68,12 @@ impl Runner<'_> {
         gpu.device.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {
             let code = if matches!(error, wgpu::Error::OutOfMemory { .. }) { ErrorCode::GpuOutOfMemory }
                 else { ErrorCode::GpuDeviceRequestFailed };
-            issue.lock().unwrap().get_or_insert_with(|| (code, error.to_string()));
+            issue.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_or_insert_with(|| (code, error.to_string()));
         }));
         let issue = Arc::clone(&self.issue);
         gpu.device.set_device_lost_callback(move |reason, message| {
             if reason != wgpu::DeviceLostReason::Destroyed {
-                issue.lock().unwrap().get_or_insert((ErrorCode::GpuDeviceRequestFailed, message));
+                issue.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_or_insert((ErrorCode::GpuDeviceRequestFailed, message));
             }
         });
         self.report.graphics_backend = format!("{:?}", gpu.caps.backend);
@@ -103,6 +103,11 @@ impl Runner<'_> {
     }
 
     fn attach_surface(&mut self, raw: Option<wgpu::Surface<'static>>) -> Result<(), BootError> {
+        self.attach_surface_with_blit(raw, None)
+    }
+
+    fn attach_surface_with_blit(&mut self, raw: Option<wgpu::Surface<'static>>, blit: Option<SurfaceBlit>) -> Result<(), BootError> {
+        if raw.is_none() && self.app.native_window().is_none() { return Ok(()); }
         let gpu = self.gpu.as_ref().expect("GPU available after startup");
         let window = Arc::clone(self.window());
         let size = window.inner_size();
@@ -113,10 +118,17 @@ impl Runner<'_> {
         };
         let format = self.player.as_ref().map(|player| player.format);
         let vsync = self.player.as_ref().is_none_or(|player| player.frame_pacing().vsync);
-        self.surface = Some(Surface::new(gpu, raw, [size.width, size.height], format, vsync).map_err(surface_failure)?);
+        self.surface = Some(Surface::new_reusing_blit(gpu, raw, [size.width, size.height], format, vsync, blit).map_err(surface_failure)?);
         self.update_geometry();
         self.window().request_redraw();
         Ok(())
+    }
+
+    fn reconfigure_surface(&mut self) -> Result<(), BootError> {
+        let Some((raw, blit)) = self.surface.take().map(Surface::into_parts) else {
+            return self.attach_surface_with_blit(None, None);
+        };
+        self.attach_surface_with_blit(Some(raw), blit)
     }
 
     fn update_geometry(&mut self) {
@@ -144,14 +156,18 @@ impl Runner<'_> {
         }
     }
 
-    fn drop_surface(&mut self) {
-        if let Some(player) = &mut self.player { player.suspend(); }
+    fn release_surface(&mut self) {
         if let Some(gpu) = &self.gpu {
             let _ = gpu.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: Some(Duration::from_secs(2)) });
         }
         self.surface = None;
         if let Some(player) = &mut self.player { player.release_frame_targets(); }
         self.last_frame = None;
+    }
+
+    fn drop_surface(&mut self) {
+        if let Some(player) = &mut self.player { player.suspend(); }
+        self.release_surface();
     }
 
     fn draw(&mut self) -> Result<(), BootError> {
@@ -162,22 +178,23 @@ impl Runner<'_> {
         surface.set_vsync(gpu, player.frame_pacing().vsync);
         let stage = self.report.stage;
         let gpu_issue = |issue: &Mutex<Option<(ErrorCode, String)>>| {
-            issue.lock().unwrap().take().map(|(code, message)| BootError::new(stage, code, message))
+            issue.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take().map(|(code, message)| BootError::new(stage, code, message))
         };
         if let Some(error) = gpu_issue(&self.issue) { return Err(error); }
         let first_frame = self.report.rendered_frames == 0;
         if first_frame && !std::mem::replace(&mut self.first_acquire_logged, true) {
             tracing::info!(stage = "surface_acquire", "Android startup progress");
         }
-        let (frame, reconfigure) = match surface.raw.get_current_texture() {
+        let acquired = surface.raw.get_current_texture();
+        let (frame, reconfigure) = match acquired {
             wgpu::CurrentSurfaceTexture::Success(frame) => (frame, false),
             wgpu::CurrentSurfaceTexture::Suboptimal(frame) => (frame, true),
             wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => return Ok(()),
-            wgpu::CurrentSurfaceTexture::Outdated => {
-                let raw = self.surface.take().map(|surface| surface.raw);
-                return self.attach_surface(raw);
+            wgpu::CurrentSurfaceTexture::Outdated => return self.reconfigure_surface(),
+            wgpu::CurrentSurfaceTexture::Lost => {
+                self.release_surface();
+                return if self.app.native_window().is_some() { self.attach_surface(None) } else { Ok(()) };
             }
-            wgpu::CurrentSurfaceTexture::Lost => { self.surface = None; return self.attach_surface(None); }
             wgpu::CurrentSurfaceTexture::Validation => return Err(gpu_issue(&self.issue).unwrap_or_else(|| surface_failure("surface validation failed"))),
         };
         let now = Instant::now();
@@ -212,8 +229,7 @@ impl Runner<'_> {
         }
         self.resized = false;
         if reconfigure {
-            let raw = self.surface.take().map(|surface| surface.raw);
-            self.attach_surface(raw)?;
+            self.reconfigure_surface()?;
         }
         Ok(())
     }
@@ -239,7 +255,7 @@ impl ApplicationHandler for Runner<'_> {
         let result = if let Some(player) = &mut self.player {
             player.audio().resume_session();
             self.resumed = true;
-            self.attach_surface(None)
+            if self.app.native_window().is_some() { self.attach_surface(None) } else { Ok(()) }
         } else {
             self.start(events)
         };
@@ -266,8 +282,7 @@ impl ApplicationHandler for Runner<'_> {
             WindowEvent::CloseRequested => { events.exit(); Ok(()) }
             WindowEvent::Resized(size) if self.active && self.window.is_some() && self.app.native_window().is_some() => {
                 if size.width == 0 || size.height == 0 {
-                    self.surface = None;
-                    self.last_frame = None;
+                    self.release_surface();
                     self.redraw_pacer.reset(events);
                     self.report.safe_area_px = [0.0; 4];
                     if let Some(player) = &mut self.player { player.resize_input([size.width, size.height], self.report.scale_factor as f32, [0.0; 4]); }
@@ -275,8 +290,7 @@ impl ApplicationHandler for Runner<'_> {
                 }
                 if self.gpu.is_none() { self.start(events) } else {
                     self.resized = true;
-                    let raw = self.surface.take().map(|surface| surface.raw);
-                    self.attach_surface(raw)
+                    self.reconfigure_surface()
                 }
             }
             WindowEvent::ScaleFactorChanged { .. } | WindowEvent::Focused(true) if self.surface.is_some() => {
