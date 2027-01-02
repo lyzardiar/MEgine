@@ -142,13 +142,25 @@ pub struct SceneRenderer {
     pub(crate) morph: crate::morph_targets::MorphGpuBuffer,
     scratch_gpu_objs: Vec<crate::pbr_resources::GpuDrawObject>,
     scratch_packets: Vec<crate::passes::DrawPacket>,
+    scratch_render_queues: Vec<i32>,
+    scratch_hiz_deferred: Vec<Option<([f32; 3], [f32; 3], MeshAllocation)>>,
+    scratch_sort_order: Vec<usize>,
+    scratch_sorted_packets: Vec<crate::passes::DrawPacket>,
+    scratch_sorted_objs: Vec<crate::pbr_resources::GpuDrawObject>,
+    scratch_sorted_hiz: Vec<Option<([f32; 3], [f32; 3], MeshAllocation)>>,
+    local_light_scratch: crate::local_lights::LocalLightScratch,
+    cluster_scratch: crate::clustered_lights::ClusterCullScratch,
+    last_cluster_backend: Option<crate::clustered_lights::ClusteredLightBackend>,
     last_objects_upload: Option<(u64, usize, [u64; 2])>,
+    last_lights_upload: Option<(u64, usize, [u64; 2])>,
     geometry_indirect: OnceLock<Option<Arc<crate::passes::IndexedMeshIndirect>>>,
     pool: TransientTexturePool,
+    last_pool_generation: u64,
+    compiled_graph_cache: me_gpu::CompiledGraphCache,
     shadow_masks: visibility::ShadowMaskCache,
     shadow_cache: shadow_cache::ShadowCaches,
     hiz_cull: hiz_cull::HiZOcclusion,
-    bind_group_cache: Arc<Mutex<PbrBindGroupCache>>,
+    pub(crate) bind_group_cache: Arc<Mutex<PbrBindGroupCache>>,
     probe_bloom_allocations: u64,
     pub(crate) bloom_pyramid: Option<BloomMipPyramid>,
     idle_bloom_pyramid: Option<BloomMipPyramid>,
@@ -190,14 +202,22 @@ impl SceneRenderer {
     /// Drop surface-size attachments while retaining pipelines and uploaded assets.
     pub fn release_frame_targets(&mut self) {
         self.pool.clear();
+        self.last_pool_generation = self.pool.generation();
+        self.compiled_graph_cache.clear();
         self.shadow_cache.invalidate();
         self.hiz_cull.invalidate();
         self.bind_group_cache.lock().unwrap().clear();
+        if let Some(tp) = self.pipelines.as_ref().and_then(|p| p.terrain_if_init()) {
+            tp.clear_frame_caches();
+        }
         self.bloom_pyramid = None;
         self.idle_bloom_pyramid = None;
         self.prev_cameras.clear();
         self.taa_history.clear();
+        self.cluster_scratch.invalidate();
+        self.last_cluster_backend = None;
         self.last_objects_upload = None;
+        self.last_lights_upload = None;
         self.realtime_probes.release_gpu();
         self.frame_2d.release_frame_targets();
     }
@@ -341,9 +361,21 @@ impl SceneRenderer {
             morph,
             scratch_gpu_objs: Vec::new(),
             scratch_packets: Vec::new(),
+            scratch_render_queues: Vec::new(),
+            scratch_hiz_deferred: Vec::new(),
+            scratch_sort_order: Vec::new(),
+            scratch_sorted_packets: Vec::new(),
+            scratch_sorted_objs: Vec::new(),
+            scratch_sorted_hiz: Vec::new(),
+            local_light_scratch: crate::local_lights::LocalLightScratch::default(),
+            cluster_scratch: crate::clustered_lights::ClusterCullScratch::default(),
+            last_cluster_backend: None,
             last_objects_upload: None,
+            last_lights_upload: None,
             geometry_indirect: OnceLock::new(),
             pool: TransientTexturePool::new(),
+            last_pool_generation: 0,
+            compiled_graph_cache: me_gpu::CompiledGraphCache::default(),
             shadow_masks: visibility::ShadowMaskCache::default(),
             shadow_cache: shadow_cache::ShadowCaches::default(),
             hiz_cull: hiz_cull::HiZOcclusion::default(),

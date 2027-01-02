@@ -50,7 +50,7 @@ pub(crate) struct ForwardStateOverride {
 }
 
 pub(crate) struct ForwardPipelines {
-    shader: wgpu::ShaderModule,
+    pub(super) shader: wgpu::ShaderModule,
     layout: wgpu::PipelineLayout,
     pipeline_cache: Option<wgpu::PipelineCache>,
     variants: [[[OnceLock<DebugPipeline>; 2]; 8]; 2],
@@ -69,7 +69,7 @@ impl ForwardPipelines {
         self.variants.iter().flatten().flatten().filter(|slot| slot.get().is_some()).count()
     }
 
-    pub(super) fn new(gpu: &GpuDevice, bgl: &wgpu::BindGroupLayout) -> Self {
+    pub(super) fn new(gpu: &GpuDevice, bgl: &wgpu::BindGroupLayout, pipeline_cache: Option<wgpu::PipelineCache>) -> Self {
         let shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("me-render-pbr"),
             source: wgpu::ShaderSource::Wgsl(pbr_forward_wgsl(gpu.caps.backend).into()),
@@ -78,16 +78,6 @@ impl ForwardPipelines {
             label: Some("me-render-pbr-pl"),
             bind_group_layouts: &[Some(bgl)],
             immediate_size: 0,
-        });
-        let pipeline_cache = gpu.device.features().contains(wgpu::Features::PIPELINE_CACHE).then(|| {
-            // SAFETY: Creating an empty cache with `data: None` passes no untrusted bytes.
-            unsafe {
-                gpu.device.create_pipeline_cache(&wgpu::PipelineCacheDescriptor {
-                    label: Some("me-render-forward-pipeline-cache"),
-                    data: None,
-                    fallback: true,
-                })
-            }
         });
         Self {
             shader, layout, pipeline_cache, variants: Default::default(), receiver_variants: Default::default(),
@@ -125,12 +115,18 @@ impl ForwardPipelines {
             Opaque | OpaqueDouble | Dithered | DitheredDouble if receiver => "fs_main_receiver",
             _ => "fs_main",
         };
-        let mut targets = vec![Some(wgpu::ColorTargetState {
-            format: wgpu::TextureFormat::Rgba16Float,
-            blend: matches!(mode, Transparent | Wire).then_some(wgpu::BlendState::ALPHA_BLENDING),
-            write_mask: wgpu::ColorWrites::ALL,
-        })];
-        if receiver { targets.push(Some(wgpu::ColorTargetState { format: crate::passes::DECAL_RECEIVER_FORMAT, blend: None, write_mask: wgpu::ColorWrites::ALL })); }
+        let targets: [Option<wgpu::ColorTargetState>; 2] = [
+            Some(wgpu::ColorTargetState {
+                format: wgpu::TextureFormat::Rgba16Float,
+                blend: matches!(mode, Transparent | Wire).then_some(wgpu::BlendState::ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            }),
+            receiver.then_some(wgpu::ColorTargetState {
+                format: crate::passes::DECAL_RECEIVER_FORMAT,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            }),
+        ];
         DebugPipeline::new(gpu, "me-render-pbr-lightmapped-pipe", wgpu::RenderPipelineDescriptor {
             label: None, layout: Some(&self.layout),
             vertex: wgpu::VertexState { module: &self.shader, entry_point: Some("vs_main_lightmapped"), compilation_options: Default::default(), buffers: mesh_vertex_layouts_uv2() },
@@ -145,7 +141,7 @@ impl ForwardPipelines {
                 stencil: Default::default(), bias: Default::default(),
             }),
             multisample: wgpu::MultisampleState { count: if msaa { 4 } else { 1 }, ..Default::default() },
-            fragment: Some(wgpu::FragmentState { module: &self.shader, entry_point: Some(fragment), compilation_options: Default::default(), targets: &targets }),
+            fragment: Some(wgpu::FragmentState { module: &self.shader, entry_point: Some(fragment), compilation_options: Default::default(), targets: &targets[..1 + usize::from(receiver)] }),
             multiview_mask: None, cache: self.pipeline_cache.as_ref(),
         })
     }
@@ -241,12 +237,18 @@ impl ForwardPipelines {
         let default_blend = matches!(mode, Transparent | Wire).then_some(wgpu::BlendState::ALPHA_BLENDING);
         let default_cull = matches!(mode, Opaque | Cutout | Dithered).then_some(wgpu::Face::Back);
         let default_depth_write = mode != Transparent;
-        let mut targets = vec![Some(wgpu::ColorTargetState {
-            format: wgpu::TextureFormat::Rgba16Float,
-            blend: state.blend.unwrap_or(default_blend),
-            write_mask: state.color_write_mask.unwrap_or(wgpu::ColorWrites::ALL),
-        })];
-        if receiver { targets.push(Some(wgpu::ColorTargetState { format: crate::passes::DECAL_RECEIVER_FORMAT, blend: None, write_mask: wgpu::ColorWrites::ALL })); }
+        let targets: [Option<wgpu::ColorTargetState>; 2] = [
+            Some(wgpu::ColorTargetState {
+                format: wgpu::TextureFormat::Rgba16Float,
+                blend: state.blend.unwrap_or(default_blend),
+                write_mask: state.color_write_mask.unwrap_or(wgpu::ColorWrites::ALL),
+            }),
+            receiver.then_some(wgpu::ColorTargetState {
+                format: crate::passes::DECAL_RECEIVER_FORMAT,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            }),
+        ];
         DebugPipeline::new(gpu, label, wgpu::RenderPipelineDescriptor {
             label: None,
             layout: Some(&self.layout),
@@ -273,7 +275,7 @@ impl ForwardPipelines {
                 module: shader,
                 entry_point: Some(fragment),
                 compilation_options: Default::default(),
-                targets: &targets,
+                targets: &targets[..1 + usize::from(receiver)],
             }),
             multiview_mask: None,
             cache: self.pipeline_cache.as_ref(),
@@ -285,7 +287,7 @@ impl ForwardPipelines {
 fn forward_variants_compile_once_per_visible_mode_and_vertex_stream() {
     use ForwardMode::*;
     let gpu = GpuDevice::new_headless(Default::default()).expect("headless device");
-    let bank = ForwardPipelines::new(&gpu, &super::create_pbr_bind_group_layout(&gpu));
+    let bank = ForwardPipelines::new(&gpu, &super::create_pbr_bind_group_layout(&gpu), None);
     assert_eq!(bank.initialized_count(), 0);
     let mut created = 0;
     for msaa in [false, true] {

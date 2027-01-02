@@ -1,6 +1,7 @@
 use super::{CameraStackMember2D, CameraStackRole2D, ScreenCameraIdentity2D};
 #[cfg(feature = "editor-gizmos")]
 use crate::FrameCaptureReport;
+#[cfg(feature = "editor-gizmos")]
 use me_ecs::Entity;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,6 +23,7 @@ impl CameraStackDebugScope2D {
     pub(crate) fn global(phase: CameraStackDebugPhase2D) -> Self { Self { phase, order: None, role: None, camera: None } }
     pub(crate) fn phase(self, phase: CameraStackDebugPhase2D) -> Self { Self { phase, ..self } }
 
+    #[cfg(feature = "editor-gizmos")]
     pub(crate) fn submit_label(self, label: &str) -> String {
         let phase = match self.phase {
             CameraStackDebugPhase2D::Single => "single", CameraStackDebugPhase2D::World => "world", CameraStackDebugPhase2D::WorldCanvas => "world_canvas",
@@ -33,6 +35,7 @@ impl CameraStackDebugScope2D {
         } else { format!("camera_stack_2d/{phase}/{label}") }
     }
 
+    #[cfg(feature = "editor-gizmos")]
     fn from_submit_label(label: &str) -> Option<Self> {
         use CameraStackDebugPhase2D::*;
         let mut parts = label.strip_prefix("camera_stack_2d/")?.split('/');

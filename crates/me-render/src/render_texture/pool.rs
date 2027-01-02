@@ -16,9 +16,11 @@ pub(crate) struct RenderTexturePool {
     bloom: Option<crate::pbr_pipeline::BloomMipPyramid>,
     pixel_perfect: crate::pixel_perfect::PixelPerfectRenderer,
     world_masks: crate::sprite_mask::WorldMaskRenderer,
+    #[cfg(all(feature = "assets", feature = "editor-gizmos"))]
     pub(crate) auxiliary: Option<AuxiliaryFrame>,
 }
 
+#[cfg(all(feature = "assets", feature = "editor-gizmos"))]
 pub(crate) struct AuxiliaryFrame {
     pub guid: AssetGuid,
     pub name: String,
@@ -68,7 +70,8 @@ impl SceneRenderer {
     }
 
     pub fn retain_render_textures(&mut self, active: &HashSet<AssetGuid>) {
-        self.render_textures.auxiliary = None;
+        #[cfg(all(feature = "assets", feature = "editor-gizmos"))]
+        { self.render_textures.auxiliary = None; }
         let Some(table) = self.frame_2d.textures.as_mut() else { return; };
         self.render_textures.entries.retain(|guid, entry| {
             if active.contains(guid) { return true; }
@@ -80,7 +83,8 @@ impl SceneRenderer {
     }
 
     pub fn suspend_render_textures(&mut self) {
-        self.render_textures.auxiliary = None;
+        #[cfg(all(feature = "assets", feature = "editor-gizmos"))]
+        { self.render_textures.auxiliary = None; }
         if let Some(table) = self.frame_2d.textures.as_mut() {
             for entry in self.render_textures.entries.values_mut() {
                 table.park_external(entry.slot);
@@ -164,6 +168,7 @@ impl SceneRenderer {
         Some(self.frame_2d.textures.as_ref()?.texture_view(entry.slot).clone())
     }
 
+    #[cfg(all(feature = "assets", feature = "editor-gizmos"))]
     pub(crate) fn freeze_render_texture_bindings(&self) -> Option<BindlessTextureTable> {
         if self.render_textures.entries.is_empty() { return None; }
         let mut table = self.frame_2d.textures.as_ref()?.fork();
@@ -194,8 +199,11 @@ impl SceneRenderer {
         entry.needs_clear = produced;
         let label = format!("me-render-offscreen-rt:{name}");
         if let Some((scene, canvas)) = draws {
-            self.render_textures.auxiliary = Some(AuxiliaryFrame { guid, name: name.into(), size, slot: entry.slot, has_depth: entry.has_depth,
-                scene: scene.clone(), primitives: canvas.primitives.to_vec(), glyphs: canvas.glyph_atlas.map(me_gpu::GlyphAtlas::read_handle) });
+            #[cfg(all(feature = "assets", feature = "editor-gizmos"))]
+            {
+                self.render_textures.auxiliary = Some(AuxiliaryFrame { guid, name: name.into(), size, slot: entry.slot, has_depth: entry.has_depth,
+                    scene: scene.clone(), primitives: canvas.primitives.to_vec(), glyphs: canvas.glyph_atlas.map(me_gpu::GlyphAtlas::read_handle) });
+            }
             self.swap_auxiliary_render_caches();
             self.frame_2d.render_texture_label = Some(label.clone());
             self.render_frame_with_draws(scene, FrameTarget { color: &targets.color, depth: targets.depth.as_ref(), size, format: FORMAT }, canvas);
@@ -218,6 +226,7 @@ impl SceneRenderer {
     pub(crate) fn swap_auxiliary_render_caches(&mut self) {
         std::mem::swap(&mut self.frame_2d.game_lightmap, &mut self.render_textures.lightmap);
         std::mem::swap(&mut self.bloom_pyramid, &mut self.render_textures.bloom);
+        self.bind_group_cache.lock().unwrap().invalidate_bloom();
         std::mem::swap(&mut self.frame_2d.pixel_perfect, &mut self.render_textures.pixel_perfect);
         std::mem::swap(&mut self.frame_2d.world_masks, &mut self.render_textures.world_masks);
     }

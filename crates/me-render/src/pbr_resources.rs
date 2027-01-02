@@ -71,11 +71,11 @@ fn mesh_vertex_layouts_uv2() -> &'static [Option<wgpu::VertexBufferLayout<'stati
 
 const DIRECTIONAL_SHADOW_SLOPE_SCALE: f32 = 1.25;
 
-fn make_shadow_pipeline(gpu: &GpuDevice, label: &'static str, shadow_pl: &wgpu::PipelineLayout, shadow_shader: &wgpu::ShaderModule, cull_mode: Option<wgpu::Face>, skinned: bool, slope_scale: f32) -> DebugPipeline {
-    DebugPipeline::new(gpu, label, shadow_pipeline_descriptor(shadow_pl, shadow_shader, cull_mode, skinned, slope_scale))
+fn make_shadow_pipeline(gpu: &GpuDevice, label: &'static str, shadow_pl: &wgpu::PipelineLayout, shadow_shader: &wgpu::ShaderModule, cull_mode: Option<wgpu::Face>, skinned: bool, slope_scale: f32, cache: Option<&wgpu::PipelineCache>) -> DebugPipeline {
+    DebugPipeline::new(gpu, label, shadow_pipeline_descriptor(shadow_pl, shadow_shader, cull_mode, skinned, slope_scale, cache))
 }
 
-fn shadow_pipeline_descriptor<'a>(shadow_pl: &'a wgpu::PipelineLayout, shadow_shader: &'a wgpu::ShaderModule, cull_mode: Option<wgpu::Face>, skinned: bool, slope_scale: f32) -> wgpu::RenderPipelineDescriptor<'a> {
+fn shadow_pipeline_descriptor<'a>(shadow_pl: &'a wgpu::PipelineLayout, shadow_shader: &'a wgpu::ShaderModule, cull_mode: Option<wgpu::Face>, skinned: bool, slope_scale: f32, cache: Option<&'a wgpu::PipelineCache>) -> wgpu::RenderPipelineDescriptor<'a> {
     wgpu::RenderPipelineDescriptor {
         label: None,
         layout: Some(shadow_pl),
@@ -101,41 +101,14 @@ fn shadow_pipeline_descriptor<'a>(shadow_pl: &'a wgpu::PipelineLayout, shadow_sh
             targets: &[],
         }),
         multiview_mask: None,
-        cache: None,
+        cache,
     }
-}
-
-fn make_fullscreen_pipeline(gpu: &GpuDevice, label: &'static str, layout: &wgpu::PipelineLayout, shader: &wgpu::ShaderModule, entry: &str, format: wgpu::TextureFormat, blend: Option<wgpu::BlendState>) -> DebugPipeline {
-    DebugPipeline::new(gpu, label, wgpu::RenderPipelineDescriptor {
-        label: None,
-        layout: Some(layout),
-        vertex: wgpu::VertexState {
-            module: shader,
-            entry_point: Some("vs_full"),
-            compilation_options: Default::default(),
-            buffers: &[],
-        },
-        primitive: Default::default(),
-        depth_stencil: None,
-        multisample: Default::default(),
-        fragment: Some(wgpu::FragmentState {
-            module: shader,
-            entry_point: Some(entry),
-            compilation_options: Default::default(),
-            targets: &[Some(wgpu::ColorTargetState {
-                format,
-                blend,
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
-        }),
-        multiview_mask: None,
-        cache: None,
-    })
 }
 
 const CAPTURE_RESOLVE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
 pub(crate) struct SharedPipelines {
+    pub(crate) pipeline_cache: Option<wgpu::PipelineCache>,
     shadow_pipelines: [[std::sync::OnceLock<DebugPipeline>; 2]; 2],
     shadow_clear_pipeline: std::sync::OnceLock<wgpu::RenderPipeline>,
     point_shadow_pipelines: [[std::sync::OnceLock<DebugPipeline>; 2]; 2],
@@ -179,6 +152,7 @@ pub(crate) struct SharedPipelines {
     pub(crate) objects_buf: wgpu::Buffer,
     pub(crate) objects_buf_id: u64,
     pub(crate) lights_buf: wgpu::Buffer,
+    pub(crate) lights_buf_id: u64,
     pub(crate) clustered_lights: crate::clustered_lights::ClusteredLightBuffers,
     pub(crate) dir_shadow_vp_bufs: [wgpu::Buffer; MAX_CSM_CASCADES],
     pub(crate) local_shadow_vp_bufs: [[wgpu::Buffer; LOCAL_SHADOW_FACES]; MAX_LOCAL_SHADOWS],
@@ -206,7 +180,7 @@ fn make_shader(gpu: &GpuDevice, label: &str, wgsl: std::borrow::Cow<'_, str>) ->
 macro_rules! lazy_gpu_getter {
     ($fn_name:ident, $field:ident, $ty:ty) => {
         pub(crate) fn $fn_name(&self, gpu: &GpuDevice) -> &$ty {
-            self.$field.get_or_init(|| <$ty>::new(gpu))
+            self.$field.get_or_init(|| <$ty>::new(gpu, self.pipeline_cache.as_ref()))
         }
     };
 }
@@ -215,7 +189,7 @@ impl SharedPipelines {
     fn get_shadow_variant<'a>(&'a self, gpu: &GpuDevice, slots: &'a [[std::sync::OnceLock<DebugPipeline>; 2]; 2], labels: [[&'static str; 2]; 2], two_sided: bool, skinned: bool, slope_scale: f32) -> &'a DebugPipeline {
         let (side, skin) = (usize::from(two_sided), usize::from(skinned));
         slots[side][skin].get_or_init(|| {
-            make_shadow_pipeline(gpu, labels[side][skin], &self.shadow_pl, &self.shadow_shader, (!two_sided).then_some(wgpu::Face::Back), skinned, slope_scale)
+            make_shadow_pipeline(gpu, labels[side][skin], &self.shadow_pl, &self.shadow_shader, (!two_sided).then_some(wgpu::Face::Back), skinned, slope_scale, self.pipeline_cache.as_ref())
         })
     }
 
@@ -232,7 +206,7 @@ impl SharedPipelines {
             multisample: Default::default(),
             fragment: None,
             multiview_mask: None,
-            cache: None,
+            cache: self.pipeline_cache.as_ref(),
         }))
     }
 
@@ -254,7 +228,7 @@ impl SharedPipelines {
 
     pub(crate) fn directional_shadow_depth_pipeline(&self, gpu: &GpuDevice) -> &DebugPipeline {
         self.directional_shadow_depth_pipeline.get_or_init(|| {
-            let mut descriptor = shadow_pipeline_descriptor(&self.shadow_pl, &self.shadow_shader, Some(wgpu::Face::Back), false, DIRECTIONAL_SHADOW_SLOPE_SCALE);
+            let mut descriptor = shadow_pipeline_descriptor(&self.shadow_pl, &self.shadow_shader, Some(wgpu::Face::Back), false, DIRECTIONAL_SHADOW_SLOPE_SCALE, self.pipeline_cache.as_ref());
             descriptor.fragment = None;
             DebugPipeline::new(gpu, "me-render-shadow-depth-only-pipe", descriptor)
         })
@@ -276,7 +250,7 @@ impl SharedPipelines {
     lazy_gpu_getter!(terrain, terrain_pipelines, crate::passes::TerrainPipelines);
 
     pub(crate) fn decals(&self, gpu: &GpuDevice, msaa: bool) -> &crate::passes::DecalPipelines {
-        self.decal_pipelines[usize::from(msaa)].get_or_init(|| crate::passes::DecalPipelines::new(gpu, msaa))
+        self.decal_pipelines[usize::from(msaa)].get_or_init(|| crate::passes::DecalPipelines::new(gpu, msaa, self.pipeline_cache.as_ref()))
     }
 
     pub(crate) fn terrain_if_init(&self) -> Option<&crate::passes::TerrainPipelines> { self.terrain_pipelines.get() }
@@ -289,10 +263,7 @@ impl SharedPipelines {
 
     pub(crate) fn overdraw_pipelines(&self, gpu: &GpuDevice) -> &[[DebugPipeline; 2]; 2] {
         self.overdraw_pipelines.get_or_init(|| {
-            let shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("me-render-overdraw"),
-                source: wgpu::ShaderSource::Wgsl(pbr_forward_wgsl(gpu.caps.backend).into()),
-            });
+            let shader = &self.forward.shader;
             let layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("me-render-overdraw-pl"),
                 bind_group_layouts: &[Some(&self.pbr_bgl)],
@@ -303,7 +274,7 @@ impl SharedPipelines {
                     label: None,
                     layout: Some(&layout),
                     vertex: wgpu::VertexState {
-                        module: &shader,
+                        module: shader,
                         entry_point: Some(if skinned == 1 { "vs_main_skinned" } else { "vs_main" }),
                         compilation_options: Default::default(),
                         buffers: mesh_vertex_layouts(skinned == 1),
@@ -321,7 +292,7 @@ impl SharedPipelines {
                     }),
                     multisample: Default::default(),
                     fragment: Some(wgpu::FragmentState {
-                        module: &shader,
+                        module: shader,
                         entry_point: Some("fs_overdraw"),
                         compilation_options: Default::default(),
                         targets: &[Some(wgpu::ColorTargetState {
@@ -338,7 +309,7 @@ impl SharedPipelines {
                         })],
                     }),
                     multiview_mask: None,
-                    cache: None,
+                    cache: self.pipeline_cache.as_ref(),
                 })
             }))
         })
@@ -346,7 +317,7 @@ impl SharedPipelines {
 
     pub(crate) fn resolve_pipeline(&self, gpu: &GpuDevice, output_format: wgpu::TextureFormat) -> &DebugPipeline {
         if output_format == CAPTURE_RESOLVE_FORMAT && let Some(pipeline) = &self.resolve_capture_pipeline {
-            return pipeline.get_or_init(|| make_fullscreen_pipeline(gpu, "me-render-resolve-cas-fxaa", &self.post_pl, &self.post_shader, "fs_cas_fxaa", CAPTURE_RESOLVE_FORMAT, None));
+            return pipeline.get_or_init(|| crate::passes::make_fullscreen_pipe(gpu, "me-render-resolve-cas-fxaa", &self.post_shader, &self.post_pl, "fs_cas_fxaa", CAPTURE_RESOLVE_FORMAT, None, self.pipeline_cache.as_ref()));
         }
         &self.resolve_pipeline
     }
@@ -377,9 +348,10 @@ impl SharedPipelines {
         let storage_usage = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST;
         let globals_buf = make_buffer(gpu, "me-render-globals", std::mem::size_of::<FrameGlobals>() as u64, uniform_usage);
         let objects_buf = make_buffer(gpu, "me-render-objects", (MAX_DRAWS * std::mem::size_of::<GpuDrawObject>()) as u64, storage_usage);
-        static NEXT_OBJECTS_BUF_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        let objects_buf_id = NEXT_OBJECTS_BUF_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        static NEXT_BUF_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let objects_buf_id = NEXT_BUF_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let lights_buf = make_buffer(gpu, "me-render-lights", (MAX_LIGHTS * std::mem::size_of::<GpuLocalLight>()) as u64, storage_usage);
+        let lights_buf_id = NEXT_BUF_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let clustered_lights = crate::clustered_lights::ClusteredLightBuffers::new(gpu);
         let vp_size = std::mem::size_of::<ShadowPassUniform>() as u64;
         let dir_shadow_vp_bufs: [wgpu::Buffer; MAX_CSM_CASCADES] =
@@ -410,15 +382,28 @@ impl SharedPipelines {
         let bloom_prefilter_bgl = create_bloom_prefilter_bind_group_layout(gpu);
         let pbr_bgl = create_pbr_bind_group_layout(gpu);
 
+        let pipeline_cache = gpu.device.features().contains(wgpu::Features::PIPELINE_CACHE).then(|| {
+            // SAFETY: Creating an empty cache with `data: None` passes no untrusted bytes.
+            unsafe {
+                gpu.device.create_pipeline_cache(&wgpu::PipelineCacheDescriptor {
+                    label: Some("me-render-pipeline-cache"),
+                    data: None,
+                    fallback: true,
+                })
+            }
+        });
+        let cache_ref = pipeline_cache.as_ref();
         let shadow_pl = make_single_bgl_layout(gpu, "me-render-shadow-pl", &shadow_bgl);
-        let forward = ForwardPipelines::new(gpu, &pbr_bgl);
+        let forward = ForwardPipelines::new(gpu, &pbr_bgl, pipeline_cache.clone());
         let post_pl = make_single_bgl_layout(gpu, "me-render-post-pl", &post_tex_bgl);
         let bloom_prefilter_pl = make_single_bgl_layout(gpu, "me-render-bloom-pre-pl", &bloom_prefilter_bgl);
         let ssao_pl = make_single_bgl_layout(gpu, "me-render-ssao-pl", &ssao_bgl);
         let tm_pl = make_single_bgl_layout(gpu, "me-render-tm-pl", &tonemap_bgl);
 
         let hdr_fmt = wgpu::TextureFormat::Rgba16Float;
-        let make_fullscreen_pipe = |label, layout, entry, format, blend| make_fullscreen_pipeline(gpu, label, layout, &post_shader, entry, format, blend);
+        let make_fullscreen_pipe = |label, layout, entry, format, blend| {
+            crate::passes::make_fullscreen_pipe(gpu, label, &post_shader, layout, entry, format, blend, cache_ref)
+        };
         let additive_blend = wgpu::BlendState {
             color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add },
             alpha: wgpu::BlendComponent::OVER,
@@ -431,7 +416,7 @@ impl SharedPipelines {
         let bloom_up_pipeline = make_fullscreen_pipe("me-render-bloom-up", &post_pl, "fs_bloom_up", hdr_fmt, Some(additive_blend));
         let resolve_pipeline = make_fullscreen_pipe("me-render-resolve-cas-fxaa", &post_pl, "fs_cas_fxaa", output_format, None);
         let resolve_capture_pipeline = (output_format != CAPTURE_RESOLVE_FORMAT).then(std::sync::OnceLock::new);
-        let tonemap_pipeline = make_fullscreen_pipeline(gpu, "me-render-tm-pipe", &tm_pl, &tm_shader, "fs_tonemap", hdr_fmt, None);
+        let tonemap_pipeline = crate::passes::make_fullscreen_pipe(gpu, "me-render-tm-pipe", &tm_shader, &tm_pl, "fs_tonemap", hdr_fmt, None, cache_ref);
 
         let shadow_sampler = gpu.device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("me-render-shadow-sampler"), compare: Some(wgpu::CompareFunction::LessEqual),
@@ -449,6 +434,7 @@ impl SharedPipelines {
         });
 
         Self {
+            pipeline_cache,
             shadow_pipelines: Default::default(),
             shadow_clear_pipeline: std::sync::OnceLock::new(),
             point_shadow_pipelines: Default::default(), shadow_pl, shadow_shader,
@@ -470,7 +456,7 @@ impl SharedPipelines {
             tonemap_pipeline, resolve_pipeline, resolve_capture_pipeline, post_pl, post_shader,
             shadow_bgl, pbr_bgl, post_tex_bgl, bloom_prefilter_bgl, ssao_bgl, tonemap_bgl,
             shadow_sampler, linear_sampler, ssao_sampler, env_sampler,
-            globals_buf, objects_buf, objects_buf_id, lights_buf, clustered_lights,
+            globals_buf, objects_buf, objects_buf_id, lights_buf, lights_buf_id, clustered_lights,
             dir_shadow_vp_bufs, local_shadow_vp_bufs,
             _local_shadow_tex: local_shadow_tex,
             local_shadow_array_view, local_shadow_layer_views,

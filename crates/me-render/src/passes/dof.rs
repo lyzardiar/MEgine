@@ -1,7 +1,7 @@
 //! Depth of Field render graph node (half-res CoC -> 16-tap disk gather -> full-res composite).
 
 use super::*;
-use super::fullscreen::{dont_care_color, make_fullscreen_pipe, run_fullscreen_pass, sampler_entry, tex_2d_entry, uniform_entry};
+use super::fullscreen::{build_fullscreen_stage, dont_care_color, run_fullscreen_pass, sampler_entry, tex_2d_entry, uniform_entry};
 use me_gpu::GpuDevice;
 
 pub(crate) const POST_DOF_WGSL: &str = concat!(
@@ -24,7 +24,7 @@ pub(crate) struct DofPipelines {
 }
 
 impl DofPipelines {
-    pub(crate) fn new(gpu: &GpuDevice) -> Self {
+    pub(crate) fn new(gpu: &GpuDevice, cache: Option<&wgpu::PipelineCache>) -> Self {
         let shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("me-render-post-dof"),
             source: wgpu::ShaderSource::Wgsl(POST_DOF_WGSL.into()),
@@ -32,37 +32,19 @@ impl DofPipelines {
         let float_tex = |b| tex_2d_entry(b, wgpu::TextureSampleType::Float { filterable: true }, false);
         let u = |b| uniform_entry(b, wgpu::ShaderStages::FRAGMENT);
         let s = |b| sampler_entry(b, wgpu::SamplerBindingType::Filtering);
-        let make_bgl = |label, entries: &[wgpu::BindGroupLayoutEntry]| {
-            gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(label), entries })
-        };
-        let coc_bgl = make_bgl("me-render-dof-coc-bgl", &[tex_2d_entry(0, wgpu::TextureSampleType::Depth, false), u(1)]);
-        let dilate_bgl = make_bgl("me-render-dof-dilate-bgl", &[float_tex(3)]);
-        let gather_bgl = make_bgl("me-render-dof-gather-bgl", &[u(1), float_tex(2), float_tex(3), s(4)]);
-        let comp_bgl = make_bgl("me-render-dof-comp-bgl", &[u(1), float_tex(2), float_tex(3), s(4), float_tex(5)]);
-        let make_pipe = |label: &'static str, bgl: &wgpu::BindGroupLayout, entry: &str| {
-            let layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some(label),
-                bind_group_layouts: &[Some(bgl)],
-                immediate_size: 0,
-            });
-            make_fullscreen_pipe(gpu, label, &shader, &layout, entry, wgpu::TextureFormat::Rgba16Float, None)
-        };
+        let fmt = wgpu::TextureFormat::Rgba16Float;
         let coc_entry = if gpu.caps.backend == wgpu::Backend::Gl { "fs_dof_coc_gl" } else { "fs_dof_coc" };
-        Self {
-            coc_pipe: make_pipe("me-render-dof-coc-pipe", &coc_bgl, coc_entry),
-            dilate_pipe: make_pipe("me-render-dof-dilate-pipe", &dilate_bgl, "fs_dof_coc_dilate"),
-            gather_pipe: make_pipe("me-render-dof-gather-pipe", &gather_bgl, "fs_dof_gather"),
-            comp_pipe: make_pipe("me-render-dof-comp-pipe", &comp_bgl, "fs_dof_composite"),
-            coc_bgl,
-            dilate_bgl,
-            gather_bgl,
-            comp_bgl,
-        }
+        let (coc_bgl, coc_pipe) = build_fullscreen_stage(gpu, "me-render-dof-coc-pipe", &shader, &[tex_2d_entry(0, wgpu::TextureSampleType::Depth, false), u(1)], coc_entry, fmt, None, cache);
+        let (dilate_bgl, dilate_pipe) = build_fullscreen_stage(gpu, "me-render-dof-dilate-pipe", &shader, &[float_tex(3)], "fs_dof_coc_dilate", fmt, None, cache);
+        let (gather_bgl, gather_pipe) = build_fullscreen_stage(gpu, "me-render-dof-gather-pipe", &shader, &[u(1), float_tex(2), float_tex(3), s(4)], "fs_dof_gather", fmt, None, cache);
+        let (comp_bgl, comp_pipe) = build_fullscreen_stage(gpu, "me-render-dof-comp-pipe", &shader, &[u(1), float_tex(2), float_tex(3), s(4), float_tex(5)], "fs_dof_composite", fmt, None, cache);
+        Self { coc_bgl, dilate_bgl, gather_bgl, comp_bgl, coc_pipe, dilate_pipe, gather_pipe, comp_pipe }
     }
 }
 
 pub(crate) struct DofPassNode {
     pub(crate) pipelines: Arc<SharedPipelines>,
+    pub(crate) bind_group_cache: Arc<std::sync::Mutex<crate::pbr_pipeline::PbrBindGroupCache>>,
     pub(crate) hdr_id: GraphResourceId,
     pub(crate) depth_id: GraphResourceId,
     pub(crate) coc_id: GraphResourceId,
@@ -85,49 +67,19 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for DofPassNode {
         let gather_view = ctx.view(self.gather_id).expect("dof gather view");
         let load = dont_care_color();
 
-        let coc_bg = ctx.gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("me-render-dof-coc-bg"),
-            layout: &dof.coc_bgl,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(depth_view) },
-                wgpu::BindGroupEntry { binding: 1, resource: self.pipelines.globals_buf.as_entire_binding() },
-            ],
-        });
+        let coc_bg = crate::pbr_pipeline::PbrBindGroupCache::dof_coc(&self.bind_group_cache, ctx.gpu, &dof.coc_bgl, depth_view, &self.pipelines.globals_buf);
         run_fullscreen_pass(ctx, "dof_coc_pass", "dof_coc_half", self.coc_id, false, &dof.coc_pipe, &coc_bg, load, &["main_depth", "frame globals"]);
         if ctx.is_stopped() { return; }
 
-        let dilate_bg = ctx.gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("me-render-dof-dilate-bg"),
-            layout: &dof.dilate_bgl,
-            entries: &[wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(coc_view) }],
-        });
+        let dilate_bg = crate::pbr_pipeline::PbrBindGroupCache::dof_dilate(&self.bind_group_cache, ctx.gpu, &dof.dilate_bgl, coc_view);
         run_fullscreen_pass(ctx, "dof_coc_dilate_pass", "dof_coc_dilated_half", self.coc_dilated_id, false, &dof.dilate_pipe, &dilate_bg, load, &["dof_coc_half"]);
         if ctx.is_stopped() { return; }
 
-        let gather_bg = ctx.gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("me-render-dof-gather-bg"),
-            layout: &dof.gather_bgl,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 1, resource: self.pipelines.globals_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(hdr_view) },
-                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(coc_dilated_view) },
-                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&self.pipelines.linear_sampler) },
-            ],
-        });
+        let gather_bg = crate::pbr_pipeline::PbrBindGroupCache::dof_gather(&self.bind_group_cache, ctx.gpu, &dof.gather_bgl, &self.pipelines.globals_buf, hdr_view, coc_dilated_view, &self.pipelines.linear_sampler);
         run_fullscreen_pass(ctx, "dof_gather_pass", "dof_gather_half", self.gather_id, false, &dof.gather_pipe, &gather_bg, load, &["hdr_color", "dof_coc_dilated_half", "linear sampler", "frame globals"]);
         if ctx.is_stopped() { return; }
 
-        let comp_bg = ctx.gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("me-render-dof-comp-bg"),
-            layout: &dof.comp_bgl,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 1, resource: self.pipelines.globals_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(hdr_view) },
-                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(coc_dilated_view) },
-                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&self.pipelines.linear_sampler) },
-                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(gather_view) },
-            ],
-        });
+        let comp_bg = crate::pbr_pipeline::PbrBindGroupCache::dof_comp(&self.bind_group_cache, ctx.gpu, &dof.comp_bgl, &self.pipelines.globals_buf, hdr_view, coc_dilated_view, &self.pipelines.linear_sampler, gather_view);
         run_fullscreen_pass(ctx, "dof_composite_pass", "dof_color", self.out_id, false, &dof.comp_pipe, &comp_bg, load, &["hdr_color", "dof_coc_dilated_half", "dof_gather_half", "linear sampler", "frame globals"]);
     }
 }

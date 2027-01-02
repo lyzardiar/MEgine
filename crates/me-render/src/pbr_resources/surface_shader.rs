@@ -475,7 +475,7 @@ mod tests {
     fn render_state_variants_compile_with_distinct_cache_keys() {
         let gpu = GpuDevice::new_headless(Default::default()).expect("headless device");
         let bgl = crate::pbr_resources::create_pbr_bind_group_layout(&gpu);
-        let forward = ForwardPipelines::new(&gpu, &bgl);
+        let forward = ForwardPipelines::new(&gpu, &bgl, None);
         let states = [
             RenderState::default(),
             RenderState { blend: BlendMode::AlphaBlend, depth_write: false, ..Default::default() },

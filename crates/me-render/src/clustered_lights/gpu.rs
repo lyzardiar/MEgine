@@ -1,10 +1,10 @@
 //! GPU compute pipeline and persistent cluster buffers for Clustered Forward+ lighting.
 
-use super::{CLUSTER_GRID_X, CLUSTER_GRID_Y, CLUSTER_GRID_Z, CLUSTER_INDICES_LEN, TOTAL_CLUSTERS};
+use super::{CLUSTER_GRID_X, CLUSTER_GRID_Y, CLUSTER_GRID_Z, CLUSTER_INDICES_LEN, TOTAL_CLUSTERS, valid_cluster_projection};
 use bytemuck::{Pod, Zeroable};
 use me_base::Mat4;
 use me_gpu::{wgpu, GpuDevice};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 const CLUSTER_LIGHTS_WGSL: &str = include_str!("../shaders/cluster_lights.wgsl");
 
@@ -61,7 +61,7 @@ impl ClusteredLightBuffers {
         }
     }
 
-    fn compute_pipeline(&self, gpu: &GpuDevice) -> Option<&ClusterComputePipeline> {
+    fn compute_pipeline(&self, gpu: &GpuDevice, cache: Option<&wgpu::PipelineCache>) -> Option<&ClusterComputePipeline> {
         self.compute
             .get_or_init(|| {
                 if super::ClusteredLightBackend::select(gpu, true) != super::ClusteredLightBackend::GpuCompute {
@@ -127,7 +127,7 @@ impl ClusteredLightBuffers {
                     module: &shader,
                     entry_point: Some("cs_cluster_lights"),
                     compilation_options: Default::default(),
-                    cache: None,
+                    cache,
                 });
                 let uniform_buf = gpu.device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some("me-render-cluster-cull-u"),
@@ -140,9 +140,12 @@ impl ClusteredLightBuffers {
             .as_ref()
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn prepare_dispatch(
         &self,
         gpu: &GpuDevice,
+        bind_group_cache: &Mutex<crate::pbr_pipeline::PbrBindGroupCache>,
+        pipeline_cache: Option<&wgpu::PipelineCache>,
         lights_buf: &wgpu::Buffer,
         view: Mat4,
         proj: Mat4,
@@ -150,24 +153,27 @@ impl ClusteredLightBuffers {
         far: f32,
         light_count: u32,
     ) -> Option<ClusterLightCullPass> {
-        let cs = self.compute_pipeline(gpu)?;
+        let (inv_proj, near, far) = valid_cluster_projection(proj, near, far)?;
+        if !view.is_finite() {
+            return None;
+        }
+        let cs = self.compute_pipeline(gpu, pipeline_cache)?;
         let uniform = ClusterCullUniform {
             view: view.to_cols_array_2d(),
-            inv_proj: proj.inverse().to_cols_array_2d(),
+            inv_proj: inv_proj.to_cols_array_2d(),
             near_far: [near, far, 0.0, 0.0],
             grid: [CLUSTER_GRID_X, CLUSTER_GRID_Y, CLUSTER_GRID_Z, light_count],
         };
         gpu.queue.write_buffer(&cs.uniform_buf, 0, bytemuck::bytes_of(&uniform));
-        let bind_group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("me-render-cluster-lights-bg"),
-            layout: &cs.bgl,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: cs.uniform_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: lights_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 2, resource: self.grid_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 3, resource: self.indices_buf.as_entire_binding() },
-            ],
-        });
+        let bind_group = crate::pbr_pipeline::PbrBindGroupCache::cluster_cull(
+            bind_group_cache,
+            gpu,
+            &cs.bgl,
+            &cs.uniform_buf,
+            lights_buf,
+            &self.grid_buf,
+            &self.indices_buf,
+        );
         Some(ClusterLightCullPass {
             pipeline: cs.pipeline.clone(),
             bind_group,

@@ -1,7 +1,7 @@
 //! Screen-Space Reflections (SSR) render graph pass node.
 
 use super::*;
-use super::fullscreen::{dont_care_color, make_fullscreen_pipe, run_fullscreen_pass, sampler_entry, tex_2d_entry, uniform_entry};
+use super::fullscreen::{build_fullscreen_stage, dont_care_color, make_fullscreen_pipe, run_fullscreen_pass, sampler_entry, tex_2d_entry, uniform_entry};
 use me_gpu::GpuDevice;
 
 const POST_SSR_WGSL: &str = concat!(
@@ -29,7 +29,7 @@ pub(crate) struct SsrPipelines {
 }
 
 impl SsrPipelines {
-    pub(crate) fn new(gpu: &GpuDevice) -> Self {
+    pub(crate) fn new(gpu: &GpuDevice, cache: Option<&wgpu::PipelineCache>) -> Self {
         let base_shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("me-render-post-ssr"),
             source: wgpu::ShaderSource::Wgsl(ssr_shader(false).into()),
@@ -50,23 +50,24 @@ impl SsrPipelines {
             bind_group_layouts: &[Some(&bgl)],
             immediate_size: 0,
         });
-        let trace_pipe = make_fullscreen_pipe(gpu, "me-render-ssr-trace-pipe", &base_shader, &layout, "fs_ssr_trace", wgpu::TextureFormat::Rgba16Float, None);
-        let composite_pipe = make_fullscreen_pipe(gpu, "me-render-ssr-composite-pipe", &base_shader, &layout, "fs_ssr_composite", wgpu::TextureFormat::Rgba16Float, None);
+        let fmt = wgpu::TextureFormat::Rgba16Float;
+        let trace_pipe = make_fullscreen_pipe(gpu, "me-render-ssr-trace-pipe", &base_shader, &layout, "fs_ssr_trace", fmt, None, cache);
+        let composite_pipe = make_fullscreen_pipe(gpu, "me-render-ssr-composite-pipe", &base_shader, &layout, "fs_ssr_composite", fmt, None, cache);
 
         let msaa_shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("me-render-ssr-receiver-resolve"),
             source: wgpu::ShaderSource::Wgsl(resolve_wgsl().into()),
         });
-        let resolve_bgl = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("me-render-ssr-receiver-resolve-bgl"),
-            entries: &[tex_2d_entry(0, wgpu::TextureSampleType::Float { filterable: false }, true)],
-        });
-        let resolve_pl = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("me-render-ssr-receiver-resolve-pl"),
-            bind_group_layouts: &[Some(&resolve_bgl)],
-            immediate_size: 0,
-        });
-        let resolve_pipe = make_fullscreen_pipe(gpu, "me-render-ssr-receiver-resolve-pipe", &msaa_shader, &resolve_pl, "fs_resolve_receiver_msaa", wgpu::TextureFormat::Rgba16Float, None);
+        let (resolve_bgl, resolve_pipe) = build_fullscreen_stage(
+            gpu,
+            "me-render-ssr-receiver-resolve-pipe",
+            &msaa_shader,
+            &[tex_2d_entry(0, wgpu::TextureSampleType::Float { filterable: false }, true)],
+            "fs_resolve_receiver_msaa",
+            fmt,
+            None,
+            cache,
+        );
 
         Self { bgl, trace_pipe, composite_pipe, resolve_bgl, resolve_pipe }
     }
@@ -83,6 +84,7 @@ fn resolve_wgsl() -> String {
 
 pub(crate) struct SsrPassNode {
     pub(crate) pipelines: Arc<SharedPipelines>,
+    pub(crate) bind_group_cache: Arc<std::sync::Mutex<crate::pbr_pipeline::PbrBindGroupCache>>,
     pub(crate) hdr_id: GraphResourceId,
     pub(crate) depth_id: GraphResourceId,
     pub(crate) receiver_id: GraphResourceId,
@@ -109,11 +111,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for SsrPassNode {
         let single_receiver_view = if let Some(resolved_id) = self.receiver_resolved_id {
             let msaa_view = ctx.view(self.receiver_id).expect("ssr receiver msaa view");
             let resolved_view = ctx.view(resolved_id).expect("ssr receiver resolved view");
-            let rbg = ctx.gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("me-render-ssr-receiver-resolve-bg"),
-                layout: &ssr.resolve_bgl,
-                entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(msaa_view) }],
-            });
+            let rbg = crate::pbr_pipeline::PbrBindGroupCache::ssr_resolve(&self.bind_group_cache, ctx.gpu, &ssr.resolve_bgl, msaa_view);
             let desc = wgpu::RenderPassDescriptor {
                 label: Some("ssr_receiver_resolve_pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -139,24 +137,17 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for SsrPassNode {
             wgpu::Extent3d { width: self.internal_size[0], height: self.internal_size[1], depth_or_array_layers: 1 },
         );
 
-        let make_bg = |label, trace_binding| ctx.gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some(label),
-            layout: &ssr.bgl,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(opaque_copy_view) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(depth_view) },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(single_receiver_view) },
-                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(trace_binding) },
-                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&self.pipelines.linear_sampler) },
-                wgpu::BindGroupEntry { binding: 5, resource: self.pipelines.globals_buf.as_entire_binding() },
-            ],
-        });
-
-        let trace_bg = make_bg("me-render-ssr-trace-bg", opaque_copy_view);
+        let trace_bg = crate::pbr_pipeline::PbrBindGroupCache::ssr(
+            &self.bind_group_cache, ctx.gpu, &ssr.bgl, opaque_copy_view, depth_view, single_receiver_view,
+            opaque_copy_view, &self.pipelines.linear_sampler, &self.pipelines.globals_buf, "me-render-ssr-trace-bg",
+        );
         run_fullscreen_pass(ctx, "ssr_trace_half_pass", "ssr_trace_half", self.trace_half_id, false, &ssr.trace_pipe, &trace_bg, load, &["ssr_opaque_copy", "main_depth", "decal_receiver_layers", "ssr_opaque_copy", "linear sampler", "frame globals"]);
         if ctx.is_stopped() { return; }
 
-        let comp_bg = make_bg("me-render-ssr-composite-bg", trace_view);
+        let comp_bg = crate::pbr_pipeline::PbrBindGroupCache::ssr(
+            &self.bind_group_cache, ctx.gpu, &ssr.bgl, opaque_copy_view, depth_view, single_receiver_view,
+            trace_view, &self.pipelines.linear_sampler, &self.pipelines.globals_buf, "me-render-ssr-composite-bg",
+        );
         run_fullscreen_pass(ctx, "ssr_composite_pass", "ssr_hdr", self.out_id, false, &ssr.composite_pipe, &comp_bg, load, &["ssr_opaque_copy", "main_depth", "decal_receiver_layers", "ssr_trace_half", "linear sampler", "frame globals"]);
     }
 }

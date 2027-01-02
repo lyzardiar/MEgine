@@ -4,7 +4,7 @@ use super::*;
 use me_gpu::GpuDevice;
 
 #[inline]
-pub(super) fn tex_2d_entry(
+pub(crate) fn tex_2d_entry(
     binding: u32,
     sample_type: wgpu::TextureSampleType,
     multisampled: bool,
@@ -13,7 +13,7 @@ pub(super) fn tex_2d_entry(
 }
 
 #[inline]
-pub(super) fn tex_entry(
+pub(crate) fn tex_entry(
     binding: u32,
     sample_type: wgpu::TextureSampleType,
     view_dimension: wgpu::TextureViewDimension,
@@ -32,7 +32,7 @@ pub(super) fn tex_entry(
 }
 
 #[inline]
-pub(super) fn sampler_entry(binding: u32, ty: wgpu::SamplerBindingType) -> wgpu::BindGroupLayoutEntry {
+pub(crate) fn sampler_entry(binding: u32, ty: wgpu::SamplerBindingType) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
         visibility: wgpu::ShaderStages::FRAGMENT,
@@ -42,7 +42,7 @@ pub(super) fn sampler_entry(binding: u32, ty: wgpu::SamplerBindingType) -> wgpu:
 }
 
 #[inline]
-pub(super) fn uniform_entry(binding: u32, visibility: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
+pub(crate) fn uniform_entry(binding: u32, visibility: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
         visibility,
@@ -56,7 +56,7 @@ pub(super) fn uniform_entry(binding: u32, visibility: wgpu::ShaderStages) -> wgp
 }
 
 #[inline]
-pub(super) fn storage_ro_entry(binding: u32, visibility: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
+pub(crate) fn storage_ro_entry(binding: u32, visibility: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
         visibility,
@@ -75,7 +75,8 @@ pub(super) fn dont_care_color() -> wgpu::LoadOp<wgpu::Color> {
     wgpu::LoadOp::DontCare(unsafe { wgpu::LoadOpDontCare::enabled() })
 }
 
-pub(super) fn make_fullscreen_pipe(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn make_fullscreen_pipe(
     gpu: &GpuDevice,
     label: &'static str,
     shader: &wgpu::ShaderModule,
@@ -83,6 +84,7 @@ pub(super) fn make_fullscreen_pipe(
     entry: &str,
     format: wgpu::TextureFormat,
     blend: Option<wgpu::BlendState>,
+    cache: Option<&wgpu::PipelineCache>,
 ) -> DebugPipeline {
     DebugPipeline::new(gpu, label, wgpu::RenderPipelineDescriptor {
         label: None,
@@ -107,8 +109,32 @@ pub(super) fn make_fullscreen_pipe(
             })],
         }),
         multiview_mask: None,
-        cache: None,
+        cache,
     })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn build_fullscreen_stage(
+    gpu: &GpuDevice,
+    label: &'static str,
+    shader: &wgpu::ShaderModule,
+    entries: &[wgpu::BindGroupLayoutEntry],
+    entry: &str,
+    format: wgpu::TextureFormat,
+    blend: Option<wgpu::BlendState>,
+    cache: Option<&wgpu::PipelineCache>,
+) -> (wgpu::BindGroupLayout, DebugPipeline) {
+    let bgl = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some(label),
+        entries,
+    });
+    let layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some(label),
+        bind_group_layouts: &[Some(&bgl)],
+        immediate_size: 0,
+    });
+    let pipe = make_fullscreen_pipe(gpu, label, shader, &layout, entry, format, blend, cache);
+    (bgl, pipe)
 }
 
 #[allow(clippy::too_many_arguments)]

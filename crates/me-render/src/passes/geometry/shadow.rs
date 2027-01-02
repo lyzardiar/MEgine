@@ -124,7 +124,7 @@ impl ShadowPassNode {
                 drew = true;
             }
             if directional && let Some(tp) = self.pipelines.terrain_if_init() {
-                tp.draw_shadow(ctx.gpu, vp_buf, &mut pass, ci);
+                tp.draw_shadow(ctx.gpu, vp_buf, &mut pass);
             }
         }
         if !drew && info.is_some() {

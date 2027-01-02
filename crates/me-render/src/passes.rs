@@ -144,6 +144,7 @@ pub(crate) use wboit::{WboitPassNode, WboitPipelines};
 pub(crate) use wboit::WBOIT_COMPOSITE_WGSL;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use geometry::ForwardPrewarm;
+pub(crate) use fullscreen::make_fullscreen_pipe;
 pub(crate) use layouts::{create_aux_bind_group_layouts, create_bloom_prefilter_bind_group_layout, create_pbr_bind_group_layout};
 pub(crate) use post::{BloomPyramidPassNode, PostResolvePassNode, SsaoBlurPassNode, SsaoPassNode, ToneMapPassNode};
 

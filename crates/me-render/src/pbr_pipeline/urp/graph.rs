@@ -270,7 +270,7 @@ pub(super) fn build_urp_graph<'a, 'd>(
         if let Some(id) = hdr_ms_id { decal_access.push(PassAccess::Write(id)); }
         graph.add_pass(
             Box::new(DecalPassNode {
-                pipelines: Arc::clone(pipelines), views: views.clone(), decals,
+                pipelines: Arc::clone(pipelines), bind_group_cache: Arc::clone(bind_group_cache), views: views.clone(), decals,
                 depth_id: decal_depth_id, receiver_layers_id, hdr_ms_id, hdr_id,
             }),
             &decal_access,
@@ -285,7 +285,7 @@ pub(super) fn build_urp_graph<'a, 'd>(
         if let Some(rid) = resolved_rec { ssr_access.push(PassAccess::Write(rid)); }
         graph.add_pass(
             Box::new(SsrPassNode {
-                pipelines: Arc::clone(pipelines), hdr_id, depth_id, receiver_id,
+                pipelines: Arc::clone(pipelines), bind_group_cache: Arc::clone(bind_group_cache), hdr_id, depth_id, receiver_id,
                 receiver_resolved_id: resolved_rec, opaque_copy_id: copy_id, trace_half_id: trace_id, out_id,
                 internal_size: [iw, ih],
             }),
@@ -296,7 +296,7 @@ pub(super) fn build_urp_graph<'a, 'd>(
         let water_copy_id = add_transient(&mut graph, iw, ih, HDR_FORMAT, copy_usage, 1, "water_opaque_copy");
         graph.add_pass(
             Box::new(WaterPassNode {
-                pipelines: Arc::clone(pipelines), env_hdr_view: views.env_hdr.clone(),
+                pipelines: Arc::clone(pipelines), bind_group_cache: Arc::clone(bind_group_cache), env_hdr_view: views.env_hdr.clone(),
                 waters, depth_id, hdr_id: scene_hdr_id, water_copy_id,
             }),
             &[PassAccess::Read(depth_id), PassAccess::Write(water_copy_id), PassAccess::Write(scene_hdr_id)],
@@ -342,7 +342,8 @@ pub(super) fn build_urp_graph<'a, 'd>(
     if let Some((half_id, out_id)) = vol_fog_targets {
         graph.add_pass(
             Box::new(VolumetricFogPassNode {
-                pipelines: Arc::clone(pipelines), hdr_id: vol_fog_input_id, depth_id, shadow_id, half_id, out_id,
+                pipelines: Arc::clone(pipelines), bind_group_cache: Arc::clone(bind_group_cache),
+                hdr_id: vol_fog_input_id, depth_id, shadow_id, half_id, out_id,
             }),
             &[PassAccess::Read(vol_fog_input_id), PassAccess::Read(depth_id), PassAccess::Read(shadow_id), PassAccess::Write(half_id), PassAccess::Write(out_id)],
         );
@@ -364,7 +365,7 @@ pub(super) fn build_urp_graph<'a, 'd>(
     if let Some((coc_id, coc_dilated_id, gather_id, out_hdr_id)) = dof_targets {
         graph.add_pass(
             Box::new(DofPassNode {
-                pipelines: Arc::clone(pipelines), hdr_id: mid_hdr_id, depth_id,
+                pipelines: Arc::clone(pipelines), bind_group_cache: Arc::clone(bind_group_cache), hdr_id: mid_hdr_id, depth_id,
                 coc_id, coc_dilated_id, gather_id, out_id: out_hdr_id,
             }),
             &[PassAccess::Read(mid_hdr_id), PassAccess::Read(depth_id), PassAccess::Write(coc_id), PassAccess::Write(coc_dilated_id), PassAccess::Write(gather_id), PassAccess::Write(out_hdr_id)],
@@ -372,13 +373,17 @@ pub(super) fn build_urp_graph<'a, 'd>(
     }
     if let Some(out_id) = mb_out_id {
         graph.add_pass(
-            Box::new(MotionBlurPassNode { pipelines: Arc::clone(pipelines), hdr_id: mb_input_id, depth_id, out_id }),
+            Box::new(MotionBlurPassNode {
+                pipelines: Arc::clone(pipelines), bind_group_cache: Arc::clone(bind_group_cache), hdr_id: mb_input_id, depth_id, out_id,
+            }),
             &[PassAccess::Read(mb_input_id), PassAccess::Read(depth_id), PassAccess::Write(out_id)],
         );
     }
     if let Some((prev_history_id, out_id)) = taa_ids {
         graph.add_pass(
-            Box::new(TaaPassNode { pipelines: Arc::clone(pipelines), hdr_id: taa_input_id, depth_id, prev_history_id, out_id }),
+            Box::new(TaaPassNode {
+                pipelines: Arc::clone(pipelines), bind_group_cache: Arc::clone(bind_group_cache), hdr_id: taa_input_id, depth_id, prev_history_id, out_id,
+            }),
             &[PassAccess::Read(taa_input_id), PassAccess::Read(depth_id), PassAccess::Read(prev_history_id), PassAccess::Write(out_id)],
         );
     }

@@ -74,12 +74,13 @@ pub(crate) struct TerrainPipelines {
     patch_index_count: u32,
     forward_pipes: [OnceLock<wgpu::RenderPipeline>; 4], // idx = msaa*2 + receiver
     shadow_pipe: OnceLock<wgpu::RenderPipeline>,
-    shadow_bgs: Mutex<HashMap<usize, wgpu::BindGroup>>,
+    pipeline_cache: Option<wgpu::PipelineCache>,
+    shadow_bgs: Mutex<Vec<(wgpu::Buffer, wgpu::BindGroup)>>,
     caches: Mutex<HashMap<u64, TerrainGpuCache>>,
 }
 
 impl TerrainPipelines {
-    pub(crate) fn new(gpu: &GpuDevice) -> Self {
+    pub(crate) fn new(gpu: &GpuDevice, cache: Option<&wgpu::PipelineCache>) -> Self {
         let shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("me-render-terrain-forward"),
             source: wgpu::ShaderSource::Wgsl(terrain_forward_wgsl(gpu.caps.backend).into()),
@@ -159,8 +160,13 @@ impl TerrainPipelines {
             forward_bgl, terrain_bgl, shadow_u_bgl, empty_bg, forward_pl, shadow_pl, shader, splat_sampler,
             patch_vb, patch_ib, patch_index_count: indices.len() as u32,
             forward_pipes: Default::default(), shadow_pipe: OnceLock::new(),
-            shadow_bgs: Mutex::new(HashMap::new()), caches: Mutex::new(HashMap::new()),
+            pipeline_cache: cache.cloned(),
+            shadow_bgs: Mutex::new(Vec::new()), caches: Mutex::new(HashMap::new()),
         }
+    }
+
+    pub(crate) fn clear_frame_caches(&self) {
+        self.shadow_bgs.lock().unwrap().clear();
     }
 
     fn vertex_buffers() -> [Option<wgpu::VertexBufferLayout<'static>>; 2] {
@@ -179,14 +185,14 @@ impl TerrainPipelines {
     fn forward_pipeline(&self, gpu: &GpuDevice, msaa: bool, receiver: bool) -> &wgpu::RenderPipeline {
         let idx = usize::from(msaa) * 2 + usize::from(receiver);
         self.forward_pipes[idx].get_or_init(|| {
-            let mut targets = vec![Some(wgpu::ColorTargetState {
-                format: wgpu::TextureFormat::Rgba16Float, blend: None, write_mask: wgpu::ColorWrites::ALL,
-            })];
-            if receiver {
-                targets.push(Some(wgpu::ColorTargetState {
+            let targets: [Option<wgpu::ColorTargetState>; 2] = [
+                Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::Rgba16Float, blend: None, write_mask: wgpu::ColorWrites::ALL,
+                }),
+                receiver.then_some(wgpu::ColorTargetState {
                     format: super::DECAL_RECEIVER_FORMAT, blend: None, write_mask: wgpu::ColorWrites::ALL,
-                }));
-            }
+                }),
+            ];
             let fs_entry = if receiver { "fs_terrain_receiver" } else { "fs_terrain" };
             gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("me-render-terrain-fwd-pipe"),
@@ -198,8 +204,8 @@ impl TerrainPipelines {
                     stencil: Default::default(), bias: Default::default(),
                 }),
                 multisample: wgpu::MultisampleState { count: if msaa { 4 } else { 1 }, ..Default::default() },
-                fragment: Some(wgpu::FragmentState { module: &self.shader, entry_point: Some(fs_entry), compilation_options: Default::default(), targets: &targets }),
-                multiview_mask: None, cache: None,
+                fragment: Some(wgpu::FragmentState { module: &self.shader, entry_point: Some(fs_entry), compilation_options: Default::default(), targets: &targets[..1 + usize::from(receiver)] }),
+                multiview_mask: None, cache: self.pipeline_cache.as_ref(),
             })
         })
     }
@@ -216,7 +222,7 @@ impl TerrainPipelines {
                     stencil: Default::default(), bias: wgpu::DepthBiasState { constant: 2, slope_scale: 1.5, clamp: 0.0 },
                 }),
                 multisample: Default::default(),
-                fragment: None, multiview_mask: None, cache: None,
+                fragment: None, multiview_mask: None, cache: self.pipeline_cache.as_ref(),
             })
         })
     }
@@ -308,13 +314,18 @@ impl TerrainPipelines {
         let before = caches.len();
         caches.retain(|k, _| alive.contains(k));
         if caches.len() != before { any_dirty = true; }
+        if caches.is_empty() {
+            self.shadow_bgs.lock().unwrap().clear();
+        }
         any_dirty
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn draw_forward(
         &self,
         gpu: &GpuDevice,
         pipelines: &SharedPipelines,
+        bind_group_cache: &Mutex<crate::pbr_pipeline::PbrBindGroupCache>,
         views: &SceneTextureViews,
         shadow_view: &wgpu::TextureView,
         pass: &mut wgpu::RenderPass<'_>,
@@ -323,20 +334,19 @@ impl TerrainPipelines {
     ) -> u32 {
         let caches = self.caches.lock().unwrap();
         if !caches.values().any(|c| c.chunk_count > 0) { return 0; }
-        let fwd_bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("me-render-terrain-fwd-bg"),
-            layout: &self.forward_bgl,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: pipelines.globals_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(shadow_view) },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&pipelines.shadow_sampler) },
-                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&views.albedo) },
-                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&views.normal) },
-                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(&views.material_sampler) },
-                wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&views.env_hdr) },
-                wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::Sampler(&pipelines.env_sampler) },
-            ],
-        });
+        let fwd_bg = crate::pbr_pipeline::PbrBindGroupCache::terrain_fwd(
+            bind_group_cache,
+            gpu,
+            &self.forward_bgl,
+            &pipelines.globals_buf,
+            shadow_view,
+            &pipelines.shadow_sampler,
+            &views.albedo,
+            &views.normal,
+            &views.material_sampler,
+            &views.env_hdr,
+            &pipelines.env_sampler,
+        );
         pass.set_pipeline(self.forward_pipeline(gpu, msaa, receiver));
         pass.set_bind_group(0, &fwd_bg, &[]);
         pass.set_vertex_buffer(0, self.patch_vb.slice(..));
@@ -352,20 +362,33 @@ impl TerrainPipelines {
         drawn
     }
 
-    pub(crate) fn draw_shadow(&self, gpu: &GpuDevice, vp_buf: &wgpu::Buffer, pass: &mut wgpu::RenderPass<'_>, cascade_idx: usize) {
+    pub(crate) fn draw_shadow(&self, gpu: &GpuDevice, vp_buf: &wgpu::Buffer, pass: &mut wgpu::RenderPass<'_>) {
         let mut caches = self.caches.lock().unwrap();
         if !caches.values().any(|c| c.cast_shadows && c.shadow_chunk_count > 0) { return; }
-        let mut shadow_bgs = self.shadow_bgs.lock().unwrap();
-        let bg = shadow_bgs.entry(cascade_idx).or_insert_with(|| {
-            gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("me-render-terrain-shadow-u-bg"),
-                layout: &self.shadow_u_bgl,
-                entries: &[wgpu::BindGroupEntry { binding: 0, resource: vp_buf.as_entire_binding() }],
-            })
-        });
+        let bg = {
+            let mut shadow_bgs = self.shadow_bgs.lock().unwrap();
+            if let Some(pos) = shadow_bgs.iter().position(|(buf, _)| buf == vp_buf) {
+                if pos + 1 != shadow_bgs.len() {
+                    let entry = shadow_bgs.remove(pos);
+                    shadow_bgs.push(entry);
+                }
+                shadow_bgs.last().unwrap().1.clone()
+            } else {
+                let bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("me-render-terrain-shadow-u-bg"),
+                    layout: &self.shadow_u_bgl,
+                    entries: &[wgpu::BindGroupEntry { binding: 0, resource: vp_buf.as_entire_binding() }],
+                });
+                if shadow_bgs.len() >= 16 {
+                    shadow_bgs.remove(0);
+                }
+                shadow_bgs.push((vp_buf.clone(), bg.clone()));
+                bg
+            }
+        };
         pass.set_pipeline(self.shadow_pipeline(gpu));
         pass.set_bind_group(0, &self.empty_bg, &[]);
-        pass.set_bind_group(2, &*bg, &[]);
+        pass.set_bind_group(2, &bg, &[]);
         pass.set_vertex_buffer(0, self.patch_vb.slice(..));
         pass.set_index_buffer(self.patch_ib.slice(..), wgpu::IndexFormat::Uint32);
         for cache in caches.values_mut() {

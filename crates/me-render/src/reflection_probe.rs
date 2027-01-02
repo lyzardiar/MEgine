@@ -203,6 +203,7 @@ impl crate::SceneRenderer {
         // Only a resident probe changes preview resources. A failed replacement still removes the old probe.
         if had_probe || matches!(&next, Ok(Some(_))) {
             self.environment_revision = self.environment_revision.wrapping_add(1);
+            self.bind_group_cache.lock().unwrap().invalidate_environment();
         }
         self.reflection_probe = next?;
         Ok(())

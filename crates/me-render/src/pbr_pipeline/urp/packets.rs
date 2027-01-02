@@ -58,15 +58,25 @@ fn cpu_shadow_layers_filter_cascades_and_local_faces() {
     assert_eq!(shadow_views_for_layer(1 << 6, 1, local), 0);
 }
 
-pub(super) fn sort_opaque_packets(
+#[derive(Default)]
+struct OpaqueSortScratch {
+    order: Vec<usize>,
+    sorted_packets: Vec<DrawPacket>,
+    sorted_objs: Vec<GpuDrawObject>,
+    sorted_hiz: Vec<Option<([f32; 3], [f32; 3], MeshAllocation)>>,
+}
+
+fn sort_opaque_packets_with_scratch(
     packets: &mut Vec<DrawPacket>,
     gpu_objs: &mut Vec<GpuDrawObject>,
     render_queues: &[i32],
     hiz_deferred: &mut Vec<Option<([f32; 3], [f32; 3], MeshAllocation)>>,
+    scratch: &mut OpaqueSortScratch,
 ) {
     let len = packets.len();
-    let mut order: Vec<usize> = (0..len).collect();
-    order.sort_by_key(|&idx| {
+    scratch.order.clear();
+    scratch.order.extend(0..len);
+    scratch.order.sort_by_key(|&idx| {
         let pkt = &packets[idx];
         let opaque_batchable = pkt.instanceable && pkt.color_visible && pkt.cast_shadows != 3 && !pkt.transparent;
         let group = u8::from(!opaque_batchable);
@@ -81,25 +91,41 @@ pub(super) fn sort_opaque_packets(
             (1u8, 0, None, 0, false, false, false, 0, pkt.obj_idx)
         }
     });
-    let mut sorted_packets = Vec::with_capacity(len);
-    let mut sorted_objs = Vec::with_capacity(len);
+    scratch.sorted_packets.clear();
+    scratch.sorted_packets.reserve(len);
+    scratch.sorted_objs.clear();
+    scratch.sorted_objs.reserve(len);
     let reorder_hiz = hiz_deferred.len() == len;
-    let mut sorted_hiz = if reorder_hiz { Vec::with_capacity(len) } else { Vec::new() };
-    for (new_idx, old_idx) in order.into_iter().enumerate() {
+    scratch.sorted_hiz.clear();
+    if reorder_hiz {
+        scratch.sorted_hiz.reserve(len);
+    }
+    for (new_idx, &old_idx) in scratch.order.iter().enumerate() {
         let mut pkt = packets[old_idx];
         let obj = gpu_objs[pkt.obj_idx as usize];
         pkt.obj_idx = new_idx as u32;
-        sorted_packets.push(pkt);
-        sorted_objs.push(obj);
+        scratch.sorted_packets.push(pkt);
+        scratch.sorted_objs.push(obj);
         if reorder_hiz {
-            sorted_hiz.push(hiz_deferred[old_idx]);
+            scratch.sorted_hiz.push(hiz_deferred[old_idx]);
         }
     }
-    *packets = sorted_packets;
-    *gpu_objs = sorted_objs;
+    std::mem::swap(packets, &mut scratch.sorted_packets);
+    std::mem::swap(gpu_objs, &mut scratch.sorted_objs);
     if reorder_hiz {
-        *hiz_deferred = sorted_hiz;
+        std::mem::swap(hiz_deferred, &mut scratch.sorted_hiz);
     }
+}
+
+#[cfg(test)]
+pub(super) fn sort_opaque_packets(
+    packets: &mut Vec<DrawPacket>,
+    gpu_objs: &mut Vec<GpuDrawObject>,
+    render_queues: &[i32],
+    hiz_deferred: &mut Vec<Option<([f32; 3], [f32; 3], MeshAllocation)>>,
+) {
+    let mut scratch = OpaqueSortScratch::default();
+    sort_opaque_packets_with_scratch(packets, gpu_objs, render_queues, hiz_deferred, &mut scratch);
 }
 
 #[cfg(test)]
@@ -217,12 +243,14 @@ impl SceneRenderer {
         let mut packets = std::mem::take(&mut self.scratch_packets);
         packets.clear();
         packets.reserve(draw_count);
-        let mut render_queues: Vec<i32> = Vec::with_capacity(draw_count);
-        let mut hiz_deferred: Vec<Option<([f32; 3], [f32; 3], MeshAllocation)>> = if hiz_eligible {
-            Vec::with_capacity(draw_count)
-        } else {
-            Vec::new()
-        };
+        let mut render_queues = std::mem::take(&mut self.scratch_render_queues);
+        render_queues.clear();
+        render_queues.reserve(draw_count);
+        let mut hiz_deferred = std::mem::take(&mut self.scratch_hiz_deferred);
+        hiz_deferred.clear();
+        if hiz_eligible {
+            hiz_deferred.reserve(draw_count);
+        }
         let mesh_slots = plan.map_or(&self.meshes[..], |plan| &self.meshes[..plan.resources.mesh_slots]);
         #[cfg(all(feature = "anim", feature = "assets"))]
         self.skin_palette.begin_view();
@@ -498,7 +526,17 @@ impl SceneRenderer {
         }
         let wireframe_debug = matches!(scene.debug_mode, crate::DebugViewMode::Wireframe | crate::DebugViewMode::ShadedWireframe);
         if !individual_draws && !wireframe_debug && packets.len() > 1 {
-            sort_opaque_packets(&mut packets, &mut gpu_objs, &render_queues, &mut hiz_deferred);
+            let mut sort_scratch = OpaqueSortScratch {
+                order: std::mem::take(&mut self.scratch_sort_order),
+                sorted_packets: std::mem::take(&mut self.scratch_sorted_packets),
+                sorted_objs: std::mem::take(&mut self.scratch_sorted_objs),
+                sorted_hiz: std::mem::take(&mut self.scratch_sorted_hiz),
+            };
+            sort_opaque_packets_with_scratch(&mut packets, &mut gpu_objs, &render_queues, &mut hiz_deferred, &mut sort_scratch);
+            self.scratch_sort_order = sort_scratch.order;
+            self.scratch_sorted_packets = sort_scratch.sorted_packets;
+            self.scratch_sorted_objs = sort_scratch.sorted_objs;
+            self.scratch_sorted_hiz = sort_scratch.sorted_hiz;
         }
         if hiz_eligible {
             for (pkt, cand) in packets.iter_mut().zip(hiz_deferred.iter().copied()) {
@@ -509,6 +547,10 @@ impl SceneRenderer {
                 }
             }
         }
+        render_queues.clear();
+        self.scratch_render_queues = render_queues;
+        hiz_deferred.clear();
+        self.scratch_hiz_deferred = hiz_deferred;
         let mut dynamic_mesh_obj_indices = Vec::with_capacity(scene.dynamic_meshes.len());
         for dm in &scene.dynamic_meshes {
             if gpu_objs.len() < MAX_DRAWS {

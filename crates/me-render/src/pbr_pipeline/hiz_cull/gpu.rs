@@ -2,7 +2,7 @@
 
 use super::{CullCandidate, CullParams, DownsampleParams, INDIRECT_ARGS_STRIDE, hiz_base_size, mip_count_for};
 use me_gpu::{GpuDevice, GraphResourceId, RenderNode, RenderPassContext, wgpu};
-use std::sync::{Arc, atomic::{AtomicBool, AtomicU8, Ordering}};
+use std::sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU8, Ordering}};
 
 pub(super) const HIZ_DOWNSAMPLE_WGSL: &str = include_str!("../../shaders/hiz_downsample.wgsl");
 pub(super) const HIZ_CULL_WGSL: &str = include_str!("../../shaders/hiz_cull.wgsl");
@@ -18,10 +18,11 @@ pub(super) struct HiZPipelines {
     pub(super) cull: wgpu::ComputePipeline,
     pub(super) cull_params_buf: wgpu::Buffer,
     pub(super) stats_buf: wgpu::Buffer,
+    pub(super) from_depth_bgs: Mutex<Vec<(bool, wgpu::TextureView, wgpu::TextureView, wgpu::BindGroup)>>,
 }
 
 impl HiZPipelines {
-    pub(super) fn new(gpu: &GpuDevice) -> Self {
+    pub(super) fn new(gpu: &GpuDevice, cache: Option<&wgpu::PipelineCache>) -> Self {
         let device = &gpu.device;
         let ds_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("me-render-hiz-downsample"),
@@ -111,7 +112,7 @@ impl HiZPipelines {
             });
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some(label), layout: Some(&layout), module, entry_point: Some(entry),
-                compilation_options: Default::default(), cache: None,
+                compilation_options: Default::default(), cache,
             })
         };
         let from_depth = make_pipe("me-render-hiz-from-depth", &from_depth_bgl, &ds_mod, "cs_from_depth");
@@ -130,7 +131,48 @@ impl HiZPipelines {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        Self { from_depth_bgl, from_depth, from_msaa_depth_bgl, from_msaa_depth, downsample_bgl, downsample, cull_bgl, cull, cull_params_buf, stats_buf }
+        Self {
+            from_depth_bgl, from_depth, from_msaa_depth_bgl, from_msaa_depth, downsample_bgl, downsample,
+            cull_bgl, cull, cull_params_buf, stats_buf, from_depth_bgs: Mutex::new(Vec::new()),
+        }
+    }
+
+    pub(super) fn clear_cached_bgs(&self) {
+        self.from_depth_bgs.lock().unwrap().clear();
+    }
+
+    fn from_depth_bg(
+        &self,
+        gpu: &GpuDevice,
+        msaa: bool,
+        layout: &wgpu::BindGroupLayout,
+        binding: u32,
+        depth_view: &wgpu::TextureView,
+        mip0_view: &wgpu::TextureView,
+        mip0_params_buf: &wgpu::Buffer,
+    ) -> wgpu::BindGroup {
+        let mut cache = self.from_depth_bgs.lock().unwrap();
+        if let Some(pos) = cache.iter().position(|(m, d, h, _)| *m == msaa && d == depth_view && h == mip0_view) {
+            if pos + 1 != cache.len() {
+                let entry = cache.remove(pos);
+                cache.push(entry);
+            }
+            return cache.last().unwrap().3.clone();
+        }
+        let bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("me-render-hiz-from-depth-bg"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(depth_view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(mip0_view) },
+                wgpu::BindGroupEntry { binding: 2, resource: mip0_params_buf.as_entire_binding() },
+            ],
+        });
+        if cache.len() >= 4 {
+            cache.remove(0);
+        }
+        cache.push((msaa, depth_view.clone(), mip0_view.clone(), bg.clone()));
+        bg
     }
 }
 
@@ -278,20 +320,15 @@ impl RenderNode<Option<&mut dyn super::super::frame_debug_3d::FrameDebug3d>> for
     fn execute(&self, ctx: &mut RenderPassContext<'_, Option<&mut dyn super::super::frame_debug_3d::FrameDebug3d>>) {
         if ctx.is_stopped() { return; }
         let Some(depth_view) = ctx.view(self.depth_id) else { return; };
-        let (layout, pipeline, binding) = if depth_view.texture().sample_count() == 4 {
+        let msaa = depth_view.texture().sample_count() == 4;
+        let (layout, pipeline, binding) = if msaa {
             (&self.pipelines.from_msaa_depth_bgl, &self.pipelines.from_msaa_depth, 4)
         } else {
             (&self.pipelines.from_depth_bgl, &self.pipelines.from_depth, 0)
         };
-        let bg0 = ctx.gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("me-render-hiz-from-depth-bg"),
-            layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(depth_view) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&self.pyramid.mip0_view) },
-                wgpu::BindGroupEntry { binding: 2, resource: self.pyramid.mip0_params_buf.as_entire_binding() },
-            ],
-        });
+        let bg0 = self.pipelines.from_depth_bg(
+            ctx.gpu, msaa, layout, binding, depth_view, &self.pyramid.mip0_view, &self.pyramid.mip0_params_buf,
+        );
         {
             let mut pass = ctx.encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("hiz_from_depth"), timestamp_writes: None,

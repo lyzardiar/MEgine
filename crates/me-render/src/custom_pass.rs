@@ -74,6 +74,10 @@ impl CustomRenderPassRegistry {
         guard.1.clear();
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.inner.lock().expect("custom pass registry lock").1.is_empty()
+    }
+
     pub fn names(&self) -> Vec<(RenderPassInjectionPoint, i32, String)> {
         let guard = self.inner.lock().expect("custom pass registry lock");
         guard.1

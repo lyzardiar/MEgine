@@ -12,6 +12,7 @@ pub use grading::{
     VIGNETTE_DEFAULT_SMOOTHNESS, VignetteSettings, apply_color_grading_cpu, apply_vignette_cpu,
 };
 pub use volume::{PostProcessVolume3D, PostProcessVolumeShape, evaluate_post_process_volumes};
+pub(crate) use volume::evaluate_post_process_volumes_iter;
 
 use me_base::Mat4;
 use serde::{Deserialize, Serialize};

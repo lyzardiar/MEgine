@@ -241,6 +241,7 @@ impl HiZOcclusion {
         self.skip_history();
         self.pyramid = None;
         if let Some(buffers) = &mut self.buffers { buffers.bind_group = None; }
+        if let Some(pipelines) = &self.pipelines { pipelines.clear_cached_bgs(); }
     }
 
     pub(super) fn skip_history(&mut self) {
@@ -377,7 +378,7 @@ impl HiZOcclusion {
         idx
     }
 
-    pub(super) fn prepare_cull(&mut self, gpu: &GpuDevice, prev_vp: Mat4, depth_size: [u32; 2]) -> Option<PreparedHiZCull> {
+    pub(super) fn prepare_cull(&mut self, gpu: &GpuDevice, cache: Option<&wgpu::PipelineCache>, prev_vp: Mat4, depth_size: [u32; 2]) -> Option<PreparedHiZCull> {
         let count = self.scratch_candidates.len();
         if count == 0 {
             self.last_gpu_culled = 0;
@@ -387,7 +388,7 @@ impl HiZOcclusion {
             return None;
         }
         let pyramid = self.pyramid.as_ref()?.clone();
-        let pipelines = self.pipelines.get_or_insert_with(|| Arc::new(HiZPipelines::new(gpu))).clone();
+        let pipelines = self.pipelines.get_or_insert_with(|| Arc::new(HiZPipelines::new(gpu, cache))).clone();
         let needed_cap = count.next_power_of_two().max(INITIAL_CANDIDATE_CAPACITY);
         if self.buffers.as_ref().is_none_or(|b| b.capacity < count) {
             self.buffers = Some(CullBuffers::new(gpu, needed_cap));
@@ -422,11 +423,12 @@ impl HiZOcclusion {
         })
     }
 
-    pub(super) fn prepare_build(&mut self, gpu: &GpuDevice, depth_size: [u32; 2]) -> PreparedHiZBuild {
-        let pipelines = self.pipelines.get_or_insert_with(|| Arc::new(HiZPipelines::new(gpu))).clone();
+    pub(super) fn prepare_build(&mut self, gpu: &GpuDevice, cache: Option<&wgpu::PipelineCache>, depth_size: [u32; 2]) -> PreparedHiZBuild {
+        let pipelines = self.pipelines.get_or_insert_with(|| Arc::new(HiZPipelines::new(gpu, cache))).clone();
         if self.pyramid.as_ref().is_none_or(|p| p.depth_size != depth_size) {
             self.pyramid = Some(Arc::new(Pyramid::new(gpu, &pipelines, depth_size)));
             if let Some(buffers) = &mut self.buffers { buffers.bind_group = None; }
+            pipelines.clear_cached_bgs();
         }
         let pyramid = self.pyramid.as_ref().unwrap().clone();
         pyramid.build_encoded.store(false, Ordering::Relaxed);

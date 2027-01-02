@@ -11,7 +11,7 @@ pub(crate) struct DepthResolve {
 }
 
 impl DepthResolve {
-    pub(super) fn new(gpu: &GpuDevice) -> Self {
+    pub(super) fn new(gpu: &GpuDevice, cache: Option<&wgpu::PipelineCache>) -> Self {
         let depth_resolve_bgl = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("me-render-depth-resolve-bgl"),
             entries: &[wgpu::BindGroupLayoutEntry {
@@ -59,7 +59,7 @@ impl DepthResolve {
                 targets: &[],
             }),
             multiview_mask: None,
-            cache: None,
+            cache,
         });
 
         Self { depth_resolve_bgl, depth_resolve_pipeline }

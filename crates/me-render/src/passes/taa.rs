@@ -1,7 +1,7 @@
 //! Temporal Anti-Aliasing (TAA) & Temporal Upscaling render graph pass node.
 
 use super::*;
-use super::fullscreen::{dont_care_color, make_fullscreen_pipe, run_fullscreen_pass, sampler_entry, tex_2d_entry, uniform_entry};
+use super::fullscreen::{build_fullscreen_stage, dont_care_color, run_fullscreen_pass, sampler_entry, tex_2d_entry, uniform_entry};
 use me_gpu::GpuDevice;
 
 const POST_TAA_WGSL: &str = concat!(
@@ -18,35 +18,36 @@ pub(crate) struct TaaPipelines {
 }
 
 impl TaaPipelines {
-    pub(crate) fn new(gpu: &GpuDevice) -> Self {
+    pub(crate) fn new(gpu: &GpuDevice, cache: Option<&wgpu::PipelineCache>) -> Self {
         let shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("me-render-post-taa"),
             source: wgpu::ShaderSource::Wgsl(POST_TAA_WGSL.into()),
         });
         let float_tex = |b| tex_2d_entry(b, wgpu::TextureSampleType::Float { filterable: true }, false);
-        let bgl = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("me-render-taa-bgl"),
-            entries: &[
+        let entry = if gpu.caps.backend == wgpu::Backend::Gl { "fs_taa_gl" } else { "fs_taa" };
+        let (bgl, pipe) = build_fullscreen_stage(
+            gpu,
+            "me-render-taa-pipe",
+            &shader,
+            &[
                 float_tex(0),
                 float_tex(1),
                 tex_2d_entry(2, wgpu::TextureSampleType::Depth, false),
                 sampler_entry(3, wgpu::SamplerBindingType::Filtering),
                 uniform_entry(4, wgpu::ShaderStages::FRAGMENT),
             ],
-        });
-        let layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("me-render-taa-pl"),
-            bind_group_layouts: &[Some(&bgl)],
-            immediate_size: 0,
-        });
-        let entry = if gpu.caps.backend == wgpu::Backend::Gl { "fs_taa_gl" } else { "fs_taa" };
-        let pipe = make_fullscreen_pipe(gpu, "me-render-taa-pipe", &shader, &layout, entry, wgpu::TextureFormat::Rgba16Float, None);
+            entry,
+            wgpu::TextureFormat::Rgba16Float,
+            None,
+            cache,
+        );
         Self { bgl, pipe }
     }
 }
 
 pub(crate) struct TaaPassNode {
     pub(crate) pipelines: Arc<SharedPipelines>,
+    pub(crate) bind_group_cache: Arc<std::sync::Mutex<crate::pbr_pipeline::PbrBindGroupCache>>,
     pub(crate) hdr_id: GraphResourceId,
     pub(crate) depth_id: GraphResourceId,
     pub(crate) prev_history_id: GraphResourceId,
@@ -60,17 +61,16 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for TaaPassNode {
 
     fn execute(&self, ctx: &mut PassContext<'_, '_>) {
         let taa = self.pipelines.taa(ctx.gpu);
-        let bg = ctx.gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("me-render-taa-bg"),
-            layout: &taa.bgl,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(ctx.view(self.hdr_id).expect("taa hdr view")) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(ctx.view(self.prev_history_id).expect("taa prev history view")) },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(ctx.view(self.depth_id).expect("taa depth view")) },
-                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&self.pipelines.linear_sampler) },
-                wgpu::BindGroupEntry { binding: 4, resource: self.pipelines.globals_buf.as_entire_binding() },
-            ],
-        });
+        let bg = crate::pbr_pipeline::PbrBindGroupCache::taa(
+            &self.bind_group_cache,
+            ctx.gpu,
+            &taa.bgl,
+            ctx.view(self.hdr_id).expect("taa hdr view"),
+            ctx.view(self.prev_history_id).expect("taa prev history view"),
+            ctx.view(self.depth_id).expect("taa depth view"),
+            &self.pipelines.linear_sampler,
+            &self.pipelines.globals_buf,
+        );
         run_fullscreen_pass(ctx, "taa_resolve_pass", "taa_history_out", self.out_id, false, &taa.pipe, &bg, dont_care_color(), &["hdr_color", "taa_history_in", "main_depth", "linear sampler", "frame globals"]);
     }
 }

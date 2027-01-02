@@ -138,9 +138,11 @@ impl ExtractedScene {
         if self.post_process_volumes.is_empty() {
             return self.env;
         }
-        let refs: Vec<(&WorldTransform, &crate::PostProcessVolume3D)> =
-            self.post_process_volumes.iter().map(|(wt, vol)| (wt, vol)).collect();
-        crate::evaluate_post_process_volumes(&self.env, self.camera.position.to_array(), &refs)
+        crate::post_fx_settings::evaluate_post_process_volumes_iter(
+            &self.env,
+            self.camera.position.to_array(),
+            self.post_process_volumes.iter().map(|(wt, vol)| (wt, vol)),
+        )
     }
 
     pub(crate) fn target_layers_3d(&self, entity: Option<Entity>) -> u32 {

@@ -281,6 +281,137 @@ struct SelectedLight<'a> {
     target_layers: u32,
 }
 
+#[derive(Default)]
+pub(crate) struct LocalLightScratch {
+    ranked: Vec<(f32, usize)>,
+    selected_indices: Vec<usize>,
+    selected_slots: Vec<Option<usize>>,
+    selected_weights: Vec<f32>,
+    selected_layers: Vec<u32>,
+    candidates: Vec<(f32, usize, f32)>,
+    chosen_points: Vec<(Vec3, u32)>,
+    pub(crate) gpu_lights: Vec<GpuLocalLight>,
+    pub(crate) shadow_matrices: LocalShadowMatrices,
+    pub(crate) shadow_layers: [u32; MAX_LOCAL_SHADOWS],
+}
+
+impl LocalLightScratch {
+    pub(crate) fn clear(&mut self) {
+        self.gpu_lights.clear();
+        self.shadow_matrices = [[None; LOCAL_SHADOW_FACES]; MAX_LOCAL_SHADOWS];
+        self.shadow_layers = [0; MAX_LOCAL_SHADOWS];
+    }
+
+    pub(crate) fn prepare(&mut self, scene: &ExtractedScene, camera: &ExtractedCamera) {
+        self.ranked.clear();
+        self.selected_indices.clear();
+        self.selected_slots.clear();
+        self.selected_weights.clear();
+        self.selected_layers.clear();
+        self.candidates.clear();
+        self.chosen_points.clear();
+        self.gpu_lights.clear();
+        self.shadow_matrices = [[None; LOCAL_SHADOW_FACES]; MAX_LOCAL_SHADOWS];
+        self.shadow_layers = [0; MAX_LOCAL_SHADOWS];
+
+        let point_len = scene.point_lights.len();
+        let total_len = point_len + scene.spot_lights.len();
+        if total_len == 0 {
+            return;
+        }
+        let light_at = |raw_idx: usize| -> LocalLight<'_> {
+            if raw_idx < point_len {
+                LocalLight::Point(&scene.point_lights[raw_idx], scene.point_light_sources.get(raw_idx))
+            } else {
+                LocalLight::Spot(&scene.spot_lights[raw_idx - point_len])
+            }
+        };
+
+        let metrics = CameraLightMetrics::new(camera);
+        let active_count_gt_max = {
+            let mut active = 0usize;
+            for raw_idx in 0..total_len {
+                if scene.target_layers_3d(light_at(raw_idx).entity()) != 0 {
+                    active += 1;
+                    if active > MAX_LIGHTS { break; }
+                }
+            }
+            active > MAX_LIGHTS
+        };
+        let rank_uploads = total_len > MAX_LIGHTS
+            && active_count_gt_max
+            && scene.spot_lights.iter().any(|light| scene.target_layers_3d(Some(light.entity)) != 0);
+
+        if rank_uploads {
+            for raw_idx in 0..total_len {
+                let light = light_at(raw_idx);
+                if scene.target_layers_3d(light.entity()) != 0 {
+                    self.ranked.push((metrics.measure(light).2, raw_idx));
+                }
+            }
+            me_base::sort::sort_by(&mut self.ranked, |(score_a, a), (score_b, b)| {
+                score_b.total_cmp(score_a).then_with(|| light_at(*a).hierarchy_key().cmp(&light_at(*b).hierarchy_key()))
+            });
+            self.selected_indices.extend(self.ranked.iter().take(MAX_LIGHTS).map(|&(_, idx)| idx));
+        } else {
+            for raw_idx in 0..total_len {
+                if scene.target_layers_3d(light_at(raw_idx).entity()) != 0 {
+                    self.selected_indices.push(raw_idx);
+                    if self.selected_indices.len() == MAX_LIGHTS { break; }
+                }
+            }
+        }
+
+        let sel_len = self.selected_indices.len();
+        self.selected_slots.resize(sel_len, None);
+        self.selected_weights.resize(sel_len, 0.0);
+        self.selected_layers.reserve(sel_len);
+        for &raw_idx in &self.selected_indices {
+            self.selected_layers.push(scene.target_layers_3d(light_at(raw_idx).entity()));
+        }
+
+        if scene.pipeline.additional_light_shadows {
+            for (index, &raw_idx) in self.selected_indices.iter().enumerate() {
+                let light = light_at(raw_idx);
+                if !light.cast_shadows() || light.exceeds_shadow_angle() { continue; }
+                let (distance, in_front, score) = metrics.measure(light);
+                let weight = if light.is_point() {
+                    let Ok(weight) = point_shadow_weight(light, distance, in_front) else { continue; };
+                    weight
+                } else {
+                    if light.intensity() <= 0.0 { continue; }
+                    1.0
+                };
+                self.candidates.push((score * weight, index, weight));
+            }
+            me_base::sort::sort_by(&mut self.candidates, |a, b| b.0.total_cmp(&a.0));
+            let mut slot = 0;
+            for &(_, index, weight) in &self.candidates {
+                let light = light_at(self.selected_indices[index]);
+                let target_layers = self.selected_layers[index];
+                if light.is_point() {
+                    if self.chosen_points.iter().any(|(pos, layers)| *layers == target_layers && nearby_point(*pos, light.position())) {
+                        continue;
+                    }
+                    self.chosen_points.push((light.position(), target_layers));
+                    self.selected_weights[index] = weight;
+                }
+                self.selected_slots[index] = Some(slot);
+                self.shadow_matrices[slot] = light.shadow_view_projections();
+                self.shadow_layers[slot] = target_layers;
+                slot += 1;
+                if slot == MAX_LOCAL_SHADOWS { break; }
+            }
+        }
+
+        self.gpu_lights.reserve(sel_len);
+        for i in 0..sel_len {
+            let light = light_at(self.selected_indices[i]);
+            self.gpu_lights.push(light.gpu(self.selected_slots[i], self.selected_weights[i], self.selected_layers[i]));
+        }
+    }
+}
+
 pub(crate) struct LocalLightPlan<'a> {
     lights: Vec<SelectedLight<'a>>,
     pub(crate) shadow_matrices: LocalShadowMatrices,
@@ -353,6 +484,7 @@ impl<'a> LocalLightPlan<'a> {
         plan
     }
 
+    #[cfg(test)]
     pub(crate) fn gpu_lights(&self) -> Vec<GpuLocalLight> {
         self.lights.iter().map(|entry| entry.light.gpu(entry.slot, entry.point_shadow_weight, entry.target_layers)).collect()
     }

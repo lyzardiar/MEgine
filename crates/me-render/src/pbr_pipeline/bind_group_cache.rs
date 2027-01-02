@@ -85,8 +85,10 @@ struct TonemapBgKey {
     ssao_view: wgpu::TextureView,
 }
 
+mod passes;
+
 /// Single-lock LRU bind group lookup/insert helper.
-fn lru_get_or_insert<K>(
+pub(super) fn lru_get_or_insert<K>(
     entries: &mut Vec<(K, wgpu::BindGroup)>,
     cap: usize,
     matches: impl Fn(&K) -> bool,
@@ -120,10 +122,11 @@ pub(crate) struct PbrBindGroupCache {
     tonemap: Vec<(TonemapBgKey, wgpu::BindGroup)>,
     resolve: Vec<(PostTexBgKey, wgpu::BindGroup)>,
     depth_resolve: Vec<(wgpu::TextureView, wgpu::BindGroup)>,
+    passes: passes::PassBindGroupCache,
 }
 
 impl PbrBindGroupCache {
-    pub(super) fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.shadow.clear();
         self.forward.clear();
         self.ssao.clear();
@@ -133,6 +136,24 @@ impl PbrBindGroupCache {
         self.tonemap.clear();
         self.resolve.clear();
         self.depth_resolve.clear();
+        self.passes.clear();
+    }
+
+    pub(crate) fn invalidate_bloom(&mut self) {
+        self.bloom_prefilter.clear();
+        self.bloom_mip.clear();
+        self.tonemap.clear();
+    }
+
+    pub(crate) fn invalidate_environment(&mut self) {
+        self.forward.clear();
+        self.bloom_prefilter.clear();
+        self.tonemap.clear();
+        self.passes.invalidate_environment();
+    }
+
+    pub(crate) fn invalidate_terrain(&mut self) {
+        self.passes.invalidate_terrain();
     }
 
     fn post_slot(&mut self, slot: PostTexCacheSlot) -> (&mut Vec<(PostTexBgKey, wgpu::BindGroup)>, usize) {

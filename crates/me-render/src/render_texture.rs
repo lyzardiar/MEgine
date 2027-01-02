@@ -7,7 +7,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 mod pool;
-pub(crate) use pool::{AuxiliaryFrame, RenderTexturePool};
+#[cfg(all(feature = "assets", feature = "editor-gizmos"))]
+pub(crate) use pool::AuxiliaryFrame;
+pub(crate) use pool::RenderTexturePool;
 
 #[derive(Component, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 #[serde(default)]

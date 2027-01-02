@@ -103,9 +103,308 @@ fn corner_ray_view(inv_proj: Mat4, ndc_x: f32, ndc_y: f32) -> Vec3 {
     r / (-rz)
 }
 
+fn mat4_bits(m: Mat4) -> [u32; 16] {
+    m.to_cols_array().map(f32::to_bits)
+}
+
+pub(crate) fn hash_words_u64(raw: &[u64]) -> [u64; 2] {
+    let mut h0: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut h1: u64 = 0x9e37_79b9_7f4a_7c15;
+    for &word in raw {
+        h0 = (h0 ^ word).wrapping_mul(0x0000_0100_0000_01b3);
+        h1 = (h1.rotate_left(13) ^ word).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    }
+    [h0, h1]
+}
+
+pub(crate) fn valid_cluster_projection(proj: Mat4, near: f32, far: f32) -> Option<(Mat4, f32, f32)> {
+    if !proj.is_finite() || !near.is_finite() || !far.is_finite() || near <= 0.0 || far <= near * 1.0001 {
+        return None;
+    }
+    let det = proj.determinant();
+    if !det.is_finite() || det == 0.0 {
+        return None;
+    }
+    let inv_proj = proj.inverse();
+    if !inv_proj.is_finite() {
+        return None;
+    }
+    let near = near.max(1e-4);
+    let far = far.max(near * 1.01);
+    Some((inv_proj, near, far))
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+struct ClusterDirtyKey {
+    view_bits: [u32; 16],
+    proj_bits: [u32; 16],
+    near_bits: u32,
+    far_bits: u32,
+    lights_hash: [u64; 2],
+    lights_len: usize,
+}
+
+#[derive(Default)]
+pub(crate) struct ClusterCullScratch {
+    pub(crate) grid: Vec<[u32; 2]>,
+    pub(crate) indices: Vec<u32>,
+    cluster_aabbs: Vec<(Vec3, Vec3)>,
+    tile_rays: Vec<[Vec3; 4]>,
+    tile_ray_bounds: Vec<(f32, f32, f32, f32)>,
+    z_slices: Vec<f32>,
+    col_rx_min: Vec<f32>,
+    col_rx_max: Vec<f32>,
+    row_ry_min: Vec<f32>,
+    row_ry_max: Vec<f32>,
+    proj_key: Option<([u32; 16], u32, u32)>,
+    dirty_key: Option<ClusterDirtyKey>,
+}
+
+impl ClusterCullScratch {
+    pub(crate) fn invalidate(&mut self) {
+        self.proj_key = None;
+        self.dirty_key = None;
+    }
+
+    fn reset_grid(&mut self) {
+        if self.grid.len() != TOTAL_CLUSTERS {
+            self.grid.resize(TOTAL_CLUSTERS, [0, 0]);
+        }
+        for (cluster_idx, entry) in self.grid.iter_mut().enumerate() {
+            *entry = [(cluster_idx * MAX_LIGHTS_PER_CLUSTER as usize) as u32, 0];
+        }
+        if self.indices.len() != CLUSTER_INDICES_LEN {
+            self.indices.resize(CLUSTER_INDICES_LEN, 0);
+        }
+    }
+
+    fn ensure_projection_tables(&mut self, proj: Mat4, near: f32, far: f32, inv_proj: Mat4) {
+        let proj_key = (mat4_bits(proj), near.to_bits(), far.to_bits());
+        if self.proj_key == Some(proj_key) {
+            return;
+        }
+        let gx = CLUSTER_GRID_X as usize;
+        let gy = CLUSTER_GRID_Y as usize;
+        let gz = CLUSTER_GRID_Z as usize;
+        let ratio = far / near;
+
+        self.z_slices.resize(gz + 1, 0.0);
+        for tz in 0..=gz {
+            self.z_slices[tz] = near * ratio.powf(tz as f32 / gz as f32);
+        }
+
+        self.tile_rays.resize(gx * gy, [Vec3::ZERO; 4]);
+        self.tile_ray_bounds.resize(gx * gy, (0.0, 0.0, 0.0, 0.0));
+        self.col_rx_min.clear();
+        self.col_rx_min.resize(gx, f32::INFINITY);
+        self.col_rx_max.clear();
+        self.col_rx_max.resize(gx, f32::NEG_INFINITY);
+        self.row_ry_min.clear();
+        self.row_ry_min.resize(gy, f32::INFINITY);
+        self.row_ry_max.clear();
+        self.row_ry_max.resize(gy, f32::NEG_INFINITY);
+
+        for ty in 0..gy {
+            let v0 = ty as f32 / gy as f32;
+            let v1 = (ty + 1) as f32 / gy as f32;
+            let ndc_y_min = 1.0 - v1 * 2.0;
+            let ndc_y_max = 1.0 - v0 * 2.0;
+            for tx in 0..gx {
+                let u0 = tx as f32 / gx as f32;
+                let u1 = (tx + 1) as f32 / gx as f32;
+                let ndc_x0 = u0 * 2.0 - 1.0;
+                let ndc_x1 = u1 * 2.0 - 1.0;
+                let rays = [
+                    corner_ray_view(inv_proj, ndc_x0, ndc_y_min),
+                    corner_ray_view(inv_proj, ndc_x1, ndc_y_min),
+                    corner_ray_view(inv_proj, ndc_x0, ndc_y_max),
+                    corner_ray_view(inv_proj, ndc_x1, ndc_y_max),
+                ];
+                let t = ty * gx + tx;
+                self.tile_rays[t] = rays;
+                let mut min_rx = f32::INFINITY;
+                let mut max_rx = f32::NEG_INFINITY;
+                let mut min_ry = f32::INFINITY;
+                let mut max_ry = f32::NEG_INFINITY;
+                for r in rays {
+                    min_rx = min_rx.min(r.x);
+                    max_rx = max_rx.max(r.x);
+                    min_ry = min_ry.min(r.y);
+                    max_ry = max_ry.max(r.y);
+                    self.col_rx_min[tx] = self.col_rx_min[tx].min(r.x);
+                    self.col_rx_max[tx] = self.col_rx_max[tx].max(r.x);
+                    self.row_ry_min[ty] = self.row_ry_min[ty].min(r.y);
+                    self.row_ry_max[ty] = self.row_ry_max[ty].max(r.y);
+                }
+                self.tile_ray_bounds[t] = (min_rx, max_rx, min_ry, max_ry);
+            }
+        }
+
+        self.cluster_aabbs.resize(TOTAL_CLUSTERS, (Vec3::ZERO, Vec3::ZERO));
+        for tz in 0..gz {
+            let z_near = self.z_slices[tz];
+            let z_far = self.z_slices[tz + 1];
+            let slice_base = tz * gx * gy;
+            for t in 0..(gx * gy) {
+                let (min_rx, max_rx, min_ry, max_ry) = self.tile_ray_bounds[t];
+                let min_x = (min_rx * z_near).min(min_rx * z_far);
+                let max_x = (max_rx * z_near).max(max_rx * z_far);
+                let min_y = (min_ry * z_near).min(min_ry * z_far);
+                let max_y = (max_ry * z_near).max(max_ry * z_far);
+                self.cluster_aabbs[slice_base + t] = (
+                    Vec3::new(min_x, min_y, -z_far),
+                    Vec3::new(max_x, max_y, -z_near),
+                );
+            }
+        }
+        self.proj_key = Some(proj_key);
+    }
+
+    /// Updates `grid` and `indices` when camera or lights change.
+    /// Returns `true` if buffers changed and must be uploaded to the GPU.
+    pub(crate) fn update(
+        &mut self,
+        view: Mat4,
+        proj: Mat4,
+        near: f32,
+        far: f32,
+        lights: &[GpuLocalLight],
+    ) -> bool {
+        let lights_hash = hash_words_u64(bytemuck::cast_slice(lights));
+        let key = ClusterDirtyKey {
+            view_bits: mat4_bits(view),
+            proj_bits: mat4_bits(proj),
+            near_bits: near.to_bits(),
+            far_bits: far.to_bits(),
+            lights_hash,
+            lights_len: lights.len(),
+        };
+        if self.dirty_key == Some(key) {
+            return false;
+        }
+        self.dirty_key = Some(key);
+        self.cull_unchecked_dirty(view, proj, near, far, lights);
+        true
+    }
+
+    fn cull_unchecked_dirty(
+        &mut self,
+        view: Mat4,
+        proj: Mat4,
+        near: f32,
+        far: f32,
+        lights: &[GpuLocalLight],
+    ) {
+        // Reset only the 27 KiB grid header; `pbr_forward.wgsl` reads only `base_offset..base_offset + count`.
+        self.reset_grid();
+        let Some((inv_proj, near, far)) = valid_cluster_projection(proj, near, far) else {
+            self.proj_key = None;
+            return;
+        };
+        if !view.is_finite() {
+            return;
+        }
+        self.ensure_projection_tables(proj, near, far, inv_proj);
+
+        let ratio = far / near;
+        let ln_near = near.ln();
+        let gx = CLUSTER_GRID_X as usize;
+        let gy = CLUSTER_GRID_Y as usize;
+        let gz = CLUSTER_GRID_Z as usize;
+        let inv_log_ratio = gz as f32 / ratio.ln();
+
+        // Invert the loop: project each active light onto only the conservative slice/tile bounds.
+        // Iterating lights in ascending index order preserves exact brute-force index ordering.
+        for (light_idx, l) in lights.iter().enumerate() {
+            let range = l.pos_range[3];
+            if range <= 0.0 || !range.is_finite() {
+                continue;
+            }
+            let pos_v = (view * Vec4::new(l.pos_range[0], l.pos_range[1], l.pos_range[2], 1.0)).truncate();
+            if !pos_v.is_finite() {
+                continue;
+            }
+            let range2 = range * range;
+            let d_min = -pos_v.z - range;
+            let d_max = -pos_v.z + range;
+            if d_max < near || d_min > far {
+                continue;
+            }
+
+            let tz0 = ((d_min.max(near).ln() - ln_near) * inv_log_ratio)
+                .floor()
+                .clamp(0.0, (gz - 1) as f32) as usize;
+            let tz1 = ((d_max.min(far).max(near).ln() - ln_near) * inv_log_ratio)
+                .floor()
+                .clamp(0.0, (gz - 1) as f32) as usize;
+            let tz_start = tz0.saturating_sub(1);
+            let tz_end = (tz1 + 1).min(gz - 1);
+
+            let lx0 = pos_v.x - range;
+            let lx1 = pos_v.x + range;
+            let ly0 = pos_v.y - range;
+            let ly1 = pos_v.y + range;
+
+            for tz in tz_start..=tz_end {
+                let z_near = self.z_slices[tz];
+                let z_far = self.z_slices[tz + 1];
+                let (tx0, tx1, ty0, ty1) = if pos_v.z + range >= -near {
+                    (0, gx - 1, 0, gy - 1)
+                } else {
+                    let rx_lo = (lx0 / z_near).min(lx0 / z_far);
+                    let rx_hi = (lx1 / z_near).max(lx1 / z_far);
+                    let ry_lo = (ly0 / z_near).min(ly0 / z_far);
+                    let ry_hi = (ly1 / z_near).max(ly1 / z_far);
+
+                    let mut x0 = gx;
+                    let mut x1 = 0usize;
+                    for tx in 0..gx {
+                        if self.col_rx_max[tx] >= rx_lo && self.col_rx_min[tx] <= rx_hi {
+                            if x0 == gx { x0 = tx; }
+                            x1 = tx;
+                        }
+                    }
+                    if x0 == gx { continue; }
+
+                    let mut y0 = gy;
+                    let mut y1 = 0usize;
+                    for ty in 0..gy {
+                        if self.row_ry_max[ty] >= ry_lo && self.row_ry_min[ty] <= ry_hi {
+                            if y0 == gy { y0 = ty; }
+                            y1 = ty;
+                        }
+                    }
+                    if y0 == gy { continue; }
+                    (x0, x1, y0, y1)
+                };
+
+                let slice_base = tz * gy * gx;
+                for ty in ty0..=ty1 {
+                    let row_base = slice_base + ty * gx;
+                    for tx in tx0..=tx1 {
+                        let cluster_idx = row_base + tx;
+                        let count = self.grid[cluster_idx][1];
+                        if count >= MAX_LIGHTS_PER_CLUSTER {
+                            continue;
+                        }
+                        let (aabb_min, aabb_max) = self.cluster_aabbs[cluster_idx];
+                        let closest = pos_v.clamp(aabb_min, aabb_max);
+                        if (pos_v - closest).length_squared() <= range2 {
+                            let base_offset = cluster_idx * MAX_LIGHTS_PER_CLUSTER as usize;
+                            self.indices[base_offset + count as usize] = light_idx as u32;
+                            self.grid[cluster_idx][1] = count + 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// CPU fallback cluster assignment matching `shaders/cluster_lights.wgsl` bit-for-bit.
 /// Uses inverted light-to-cluster projection bounds so only clusters overlapping each
 /// light's bounding sphere are tested.
+#[cfg(test)]
 pub(crate) fn cull_clusters_cpu(
     view: Mat4,
     proj: Mat4,
@@ -115,180 +414,13 @@ pub(crate) fn cull_clusters_cpu(
     grid_out: &mut Vec<[u32; 2]>,
     indices_out: &mut Vec<u32>,
 ) {
-    grid_out.clear();
-    grid_out.resize(TOTAL_CLUSTERS, [0, 0]);
-    indices_out.clear();
-    indices_out.resize(CLUSTER_INDICES_LEN, 0);
-
-    let inv_proj = proj.inverse();
-    let near = near.max(1e-4);
-    let far = far.max(near * 1.01);
-    let ratio = far / near;
-    let ln_near = near.ln();
-
-    let gx = CLUSTER_GRID_X as usize;
-    let gy = CLUSTER_GRID_Y as usize;
-    let gz = CLUSTER_GRID_Z as usize;
-    let inv_log_ratio = gz as f32 / ratio.ln();
-
-    // Precompute logarithmic Z slice boundaries once.
-    let mut z_slices = [0.0_f32; CLUSTER_GRID_Z as usize + 1];
-    for tz in 0..=gz {
-        z_slices[tz] = near * ratio.powf(tz as f32 / gz as f32);
-    }
-
-    // Precompute tile corner rays and per-column/row conservative ray bounds.
-    let mut tile_rays = [[Vec3::ZERO; 4]; (CLUSTER_GRID_X * CLUSTER_GRID_Y) as usize];
-    let mut col_rx_min = [f32::INFINITY; CLUSTER_GRID_X as usize];
-    let mut col_rx_max = [f32::NEG_INFINITY; CLUSTER_GRID_X as usize];
-    let mut row_ry_min = [f32::INFINITY; CLUSTER_GRID_Y as usize];
-    let mut row_ry_max = [f32::NEG_INFINITY; CLUSTER_GRID_Y as usize];
-    for ty in 0..gy {
-        let v0 = ty as f32 / gy as f32;
-        let v1 = (ty + 1) as f32 / gy as f32;
-        let ndc_y_min = 1.0 - v1 * 2.0;
-        let ndc_y_max = 1.0 - v0 * 2.0;
-        for tx in 0..gx {
-            let u0 = tx as f32 / gx as f32;
-            let u1 = (tx + 1) as f32 / gx as f32;
-            let ndc_x0 = u0 * 2.0 - 1.0;
-            let ndc_x1 = u1 * 2.0 - 1.0;
-            let rays = [
-                corner_ray_view(inv_proj, ndc_x0, ndc_y_min),
-                corner_ray_view(inv_proj, ndc_x1, ndc_y_min),
-                corner_ray_view(inv_proj, ndc_x0, ndc_y_max),
-                corner_ray_view(inv_proj, ndc_x1, ndc_y_max),
-            ];
-            tile_rays[ty * gx + tx] = rays;
-            for r in rays {
-                col_rx_min[tx] = col_rx_min[tx].min(r.x);
-                col_rx_max[tx] = col_rx_max[tx].max(r.x);
-                row_ry_min[ty] = row_ry_min[ty].min(r.y);
-                row_ry_max[ty] = row_ry_max[ty].max(r.y);
-            }
-        }
-    }
-
-    // Precompute separable per-tile XY ray bounds and all cluster AABBs once.
-    let mut tile_ray_bounds = [(0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32); (CLUSTER_GRID_X * CLUSTER_GRID_Y) as usize];
-    for t in 0..(gx * gy) {
-        let mut min_rx = f32::INFINITY;
-        let mut max_rx = f32::NEG_INFINITY;
-        let mut min_ry = f32::INFINITY;
-        let mut max_ry = f32::NEG_INFINITY;
-        for r in tile_rays[t] {
-            min_rx = min_rx.min(r.x);
-            max_rx = max_rx.max(r.x);
-            min_ry = min_ry.min(r.y);
-            max_ry = max_ry.max(r.y);
-        }
-        tile_ray_bounds[t] = (min_rx, max_rx, min_ry, max_ry);
-    }
-
-    let mut cluster_aabbs = vec![(Vec3::ZERO, Vec3::ZERO); TOTAL_CLUSTERS];
-    for tz in 0..gz {
-        let z_near = z_slices[tz];
-        let z_far = z_slices[tz + 1];
-        for t in 0..(gx * gy) {
-            let (min_rx, max_rx, min_ry, max_ry) = tile_ray_bounds[t];
-            let min_x = (min_rx * z_near).min(min_rx * z_far);
-            let max_x = (max_rx * z_near).max(max_rx * z_far);
-            let min_y = (min_ry * z_near).min(min_ry * z_far);
-            let max_y = (max_ry * z_near).max(max_ry * z_far);
-            cluster_aabbs[tz * gx * gy + t] = (
-                Vec3::new(min_x, min_y, -z_far),
-                Vec3::new(max_x, max_y, -z_near),
-            );
-        }
-    }
-
-    // Invert the loop: project each active light onto only the conservative slice/tile bounds.
-    // Iterating lights in ascending index order preserves exact brute-force index ordering.
-    for (light_idx, l) in lights.iter().enumerate() {
-        let range = l.pos_range[3];
-        if range <= 0.0 || !range.is_finite() {
-            continue;
-        }
-        let pos_v = (view * Vec4::new(l.pos_range[0], l.pos_range[1], l.pos_range[2], 1.0)).truncate();
-        let range2 = range * range;
-        let d_min = -pos_v.z - range;
-        let d_max = -pos_v.z + range;
-        if d_max < near || d_min > far {
-            continue;
-        }
-
-        let tz0 = ((d_min.max(near).ln() - ln_near) * inv_log_ratio)
-            .floor()
-            .clamp(0.0, (gz - 1) as f32) as usize;
-        let tz1 = ((d_max.min(far).max(near).ln() - ln_near) * inv_log_ratio)
-            .floor()
-            .clamp(0.0, (gz - 1) as f32) as usize;
-        let tz_start = tz0.saturating_sub(1);
-        let tz_end = (tz1 + 1).min(gz - 1);
-
-        let lx0 = pos_v.x - range;
-        let lx1 = pos_v.x + range;
-        let ly0 = pos_v.y - range;
-        let ly1 = pos_v.y + range;
-
-        for tz in tz_start..=tz_end {
-            let z_near = z_slices[tz];
-            let z_far = z_slices[tz + 1];
-            let (tx0, tx1, ty0, ty1) = if pos_v.z + range >= -near {
-                (0, gx - 1, 0, gy - 1)
-            } else {
-                // Exact conservative ray bounds guaranteed to contain every overlapping cluster AABB.
-                let rx_lo = (lx0 / z_near).min(lx0 / z_far);
-                let rx_hi = (lx1 / z_near).max(lx1 / z_far);
-                let ry_lo = (ly0 / z_near).min(ly0 / z_far);
-                let ry_hi = (ly1 / z_near).max(ly1 / z_far);
-
-                let mut x0 = gx;
-                let mut x1 = 0usize;
-                for tx in 0..gx {
-                    if col_rx_max[tx] >= rx_lo && col_rx_min[tx] <= rx_hi {
-                        if x0 == gx { x0 = tx; }
-                        x1 = tx;
-                    }
-                }
-                if x0 == gx { continue; }
-
-                let mut y0 = gy;
-                let mut y1 = 0usize;
-                for ty in 0..gy {
-                    if row_ry_max[ty] >= ry_lo && row_ry_min[ty] <= ry_hi {
-                        if y0 == gy { y0 = ty; }
-                        y1 = ty;
-                    }
-                }
-                if y0 == gy { continue; }
-                (x0, x1, y0, y1)
-            };
-
-            let slice_base = tz * gy * gx;
-            for ty in ty0..=ty1 {
-                let row_base = slice_base + ty * gx;
-                for tx in tx0..=tx1 {
-                    let cluster_idx = row_base + tx;
-                    let count = grid_out[cluster_idx][1];
-                    if count >= MAX_LIGHTS_PER_CLUSTER {
-                        continue;
-                    }
-                    let (aabb_min, aabb_max) = cluster_aabbs[cluster_idx];
-                    let closest = pos_v.clamp(aabb_min, aabb_max);
-                    if (pos_v - closest).length_squared() <= range2 {
-                        let base_offset = cluster_idx * MAX_LIGHTS_PER_CLUSTER as usize;
-                        indices_out[base_offset + count as usize] = light_idx as u32;
-                        grid_out[cluster_idx] = [base_offset as u32, count + 1];
-                    }
-                }
-            }
-        }
-    }
-    // Ensure empty clusters also carry their canonical base offset.
-    for (cluster_idx, entry) in grid_out.iter_mut().enumerate() {
-        entry[0] = (cluster_idx * MAX_LIGHTS_PER_CLUSTER as usize) as u32;
-    }
+    let mut scratch = ClusterCullScratch::default();
+    scratch.grid = std::mem::take(grid_out);
+    scratch.indices = std::mem::take(indices_out);
+    scratch.indices.clear();
+    scratch.cull_unchecked_dirty(view, proj, near, far, lights);
+    *grid_out = scratch.grid;
+    *indices_out = scratch.indices;
 }
 
 #[cfg(test)]
@@ -542,5 +674,135 @@ mod tests {
         assert_eq!(inv_indices, ref_indices, "full cluster index buffer must match bit-for-bit");
         assert!(non_empty > 0, "expected active clusters for varied 64-light scene");
         eprintln!("clustered_lights 64-light parity: {non_empty}/{TOTAL_CLUSTERS} active, inverted={inv_us}us, brute_force={ref_us}us");
+    }
+
+    fn make_test_lights(count: usize, near: f32) -> Vec<GpuLocalLight> {
+        let mut lights = Vec::with_capacity(count);
+        for i in 0..count {
+            let t = i as f32 / count.max(1) as f32;
+            let z = -(near * 1.5 + t * 180.0);
+            let x = ((i % 20) as f32 - 9.5) * 4.0;
+            let y = (((i / 20) % 20) as f32 - 9.5) * 3.0;
+            lights.push(GpuLocalLight {
+                pos_range: [x, y, z, 2.5 + (i % 5) as f32],
+                color_intensity: [1.0, 0.9, 0.8, 5.0],
+                dir_scale: [0.0; 4],
+                offset_shadow: [1.0, -1.0, 1.0, 0.0],
+                layers: [u32::MAX, 0, 0, 0],
+            });
+        }
+        lights
+    }
+
+    #[test]
+    fn singular_or_nan_projection_returns_empty_finite_grid() {
+        let view = glam::camera::rh::view::look_at_mat4(Vec3::ZERO, Vec3::NEG_Z, Vec3::Y);
+        let lights = make_test_lights(32, 0.25);
+        let bad_projs = [
+            (Mat4::ZERO, 0.25, 100.0),
+            (Mat4::from_diagonal(Vec4::new(1.0, 1.0, 0.0, 1.0)), 0.25, 100.0),
+            (Mat4::from_diagonal(Vec4::splat(f32::NAN)), 0.25, 100.0),
+            (glam::camera::rh::proj::directx::perspective(60.0_f32.to_radians(), 16.0 / 9.0, 0.25, 100.0), f32::NAN, 100.0),
+            (glam::camera::rh::proj::directx::perspective(60.0_f32.to_radians(), 16.0 / 9.0, 0.25, 100.0), 10.0, 5.0),
+        ];
+        let mut scratch = ClusterCullScratch::default();
+        for (proj, near, far) in bad_projs {
+            scratch.invalidate();
+            let dirty = scratch.update(view, proj, near, far, &lights);
+            assert!(dirty);
+            assert_eq!(scratch.grid.len(), TOTAL_CLUSTERS);
+            assert_eq!(scratch.indices.len(), CLUSTER_INDICES_LEN);
+            for (idx, [offset, count]) in scratch.grid.iter().copied().enumerate() {
+                assert_eq!(offset, (idx * MAX_LIGHTS_PER_CLUSTER as usize) as u32);
+                assert_eq!(count, 0, "invalid projection must emit empty cluster");
+            }
+        }
+    }
+
+    #[test]
+    fn cluster_cull_scratch_skips_clean_and_matches_fresh_cull() {
+        let near = 0.25_f32;
+        let far = 200.0_f32;
+        let view_a = glam::camera::rh::view::look_at_mat4(Vec3::ZERO, Vec3::NEG_Z, Vec3::Y);
+        let view_b = glam::camera::rh::view::look_at_mat4(Vec3::new(2.0, 1.5, 4.0), Vec3::new(-1.0, 0.0, -20.0), Vec3::Y);
+        let proj = glam::camera::rh::proj::directx::perspective(60.0_f32.to_radians(), 16.0 / 9.0, near, far);
+        let mut lights = make_test_lights(120, near);
+
+        let mut scratch = ClusterCullScratch::default();
+        assert!(scratch.update(view_a, proj, near, far, &lights));
+        assert!(!scratch.update(view_a, proj, near, far, &lights), "unchanged view/proj/lights must skip");
+
+        // Moving camera must mark dirty and match a fresh cull on active slices.
+        assert!(scratch.update(view_b, proj, near, far, &lights));
+        let mut fresh_grid = Vec::new();
+        let mut fresh_indices = Vec::new();
+        cull_clusters_cpu(view_b, proj, near, far, &lights, &mut fresh_grid, &mut fresh_indices);
+        assert_eq!(scratch.grid, fresh_grid);
+        for [off, count] in &fresh_grid {
+            let s = *off as usize;
+            let e = s + *count as usize;
+            assert_eq!(&scratch.indices[s..e], &fresh_indices[s..e]);
+        }
+
+        // Light change must mark dirty and match a fresh cull on active slices.
+        lights[7].pos_range = [0.0, 0.0, -10.0, 8.0];
+        assert!(scratch.update(view_b, proj, near, far, &lights));
+        cull_clusters_cpu(view_b, proj, near, far, &lights, &mut fresh_grid, &mut fresh_indices);
+        assert_eq!(scratch.grid, fresh_grid);
+        for [off, count] in &fresh_grid {
+            let s = *off as usize;
+            let e = s + *count as usize;
+            assert_eq!(&scratch.indices[s..e], &fresh_indices[s..e]);
+        }
+        assert!(!scratch.update(view_b, proj, near, far, &lights));
+    }
+
+    #[test]
+    #[ignore = "Release microbenchmark"]
+    fn bench_m4_clustered_lighting_cpu_400_lights() {
+        let near = 0.25_f32;
+        let far = 250.0_f32;
+        let proj = glam::camera::rh::proj::directx::perspective(60.0_f32.to_radians(), 16.0 / 9.0, near, far);
+        let lights = make_test_lights(400, near);
+        let iters = 200usize;
+
+        let t_old = std::time::Instant::now();
+        for i in 0..iters {
+            let angle = (i as f32) * 0.01;
+            let view = glam::camera::rh::view::look_at_mat4(
+                Vec3::new(angle.sin() * 5.0, 2.0, angle.cos() * 5.0),
+                Vec3::new(0.0, 0.0, -30.0),
+                Vec3::Y,
+            );
+            let mut grid = Vec::new();
+            let mut indices = Vec::new();
+            cull_clusters_cpu(view, proj, near, far, &lights, &mut grid, &mut indices);
+            std::hint::black_box((grid.len(), indices.len()));
+        }
+        let old_ms = t_old.elapsed().as_secs_f64() * 1000.0;
+
+        let mut scratch = ClusterCullScratch::default();
+        let t_moving = std::time::Instant::now();
+        for i in 0..iters {
+            let angle = (i as f32) * 0.01;
+            let view = glam::camera::rh::view::look_at_mat4(
+                Vec3::new(angle.sin() * 5.0, 2.0, angle.cos() * 5.0),
+                Vec3::new(0.0, 0.0, -30.0),
+                Vec3::Y,
+            );
+            let dirty = scratch.update(view, proj, near, far, &lights);
+            std::hint::black_box(dirty);
+        }
+        let moving_ms = t_moving.elapsed().as_secs_f64() * 1000.0;
+
+        let steady_view = glam::camera::rh::view::look_at_mat4(Vec3::new(0.0, 2.0, 5.0), Vec3::new(0.0, 0.0, -30.0), Vec3::Y);
+        let _ = scratch.update(steady_view, proj, near, far, &lights);
+        let t_steady = std::time::Instant::now();
+        for _ in 0..iters {
+            let dirty = scratch.update(steady_view, proj, near, far, &lights);
+            std::hint::black_box(dirty);
+        }
+        let steady_ms = t_steady.elapsed().as_secs_f64() * 1000.0;
+        eprintln!("clustered_lights 400 lights x{iters}: fresh={old_ms:.2}ms, scratch_moving={moving_ms:.2}ms, scratch_steady={steady_ms:.2}ms");
     }
 }

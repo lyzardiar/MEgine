@@ -19,7 +19,7 @@ pub(crate) struct VolumetricFogPipelines {
 }
 
 impl VolumetricFogPipelines {
-    pub(crate) fn new(gpu: &GpuDevice) -> Self {
+    pub(crate) fn new(gpu: &GpuDevice, cache: Option<&wgpu::PipelineCache>) -> Self {
         let shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("me-render-post-volumetric-fog"),
             source: wgpu::ShaderSource::Wgsl(POST_VOL_FOG_WGSL.into()),
@@ -43,9 +43,10 @@ impl VolumetricFogPipelines {
             bind_group_layouts: &[Some(&bgl)],
             immediate_size: 0,
         });
+        let fmt = wgpu::TextureFormat::Rgba16Float;
         Self {
-            march_pipe: make_fullscreen_pipe(gpu, "me-render-vol-fog-march-pipe", &shader, &layout, "fs_vol_fog_march", wgpu::TextureFormat::Rgba16Float, None),
-            composite_pipe: make_fullscreen_pipe(gpu, "me-render-vol-fog-composite-pipe", &shader, &layout, "fs_vol_fog_composite", wgpu::TextureFormat::Rgba16Float, None),
+            march_pipe: make_fullscreen_pipe(gpu, "me-render-vol-fog-march-pipe", &shader, &layout, "fs_vol_fog_march", fmt, None, cache),
+            composite_pipe: make_fullscreen_pipe(gpu, "me-render-vol-fog-composite-pipe", &shader, &layout, "fs_vol_fog_composite", fmt, None, cache),
             bgl,
         }
     }
@@ -53,6 +54,7 @@ impl VolumetricFogPipelines {
 
 pub(crate) struct VolumetricFogPassNode {
     pub(crate) pipelines: Arc<SharedPipelines>,
+    pub(crate) bind_group_cache: Arc<std::sync::Mutex<crate::pbr_pipeline::PbrBindGroupCache>>,
     pub(crate) hdr_id: GraphResourceId,
     pub(crate) depth_id: GraphResourceId,
     pub(crate) shadow_id: GraphResourceId,
@@ -73,25 +75,17 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for VolumetricFogPassNode {
         let half_view = ctx.view(self.half_id).expect("vol fog half view");
         let load = dont_care_color();
 
-        let make_bg = |label, fog_tex| ctx.gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some(label),
-            layout: &vf.bgl,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(hdr_view) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(depth_view) },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(shadow_view) },
-                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&self.pipelines.shadow_sampler) },
-                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(fog_tex) },
-                wgpu::BindGroupEntry { binding: 5, resource: self.pipelines.lights_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 6, resource: self.pipelines.globals_buf.as_entire_binding() },
-            ],
-        });
-
-        let march_bg = make_bg("me-render-vol-fog-march-bg", hdr_view);
+        let march_bg = crate::pbr_pipeline::PbrBindGroupCache::vol_fog(
+            &self.bind_group_cache, ctx.gpu, &vf.bgl, hdr_view, depth_view, shadow_view,
+            &self.pipelines.shadow_sampler, hdr_view, &self.pipelines.lights_buf, &self.pipelines.globals_buf, "me-render-vol-fog-march-bg",
+        );
         run_fullscreen_pass(ctx, "vol_fog_march_half_pass", "vol_fog_half", self.half_id, false, &vf.march_pipe, &march_bg, load, &["hdr_color", "main_depth", "shadow_csm_depth", "shadow sampler", "hdr_color", "local_lights", "frame globals"]);
         if ctx.is_stopped() { return; }
 
-        let comp_bg = make_bg("me-render-vol-fog-composite-bg", half_view);
+        let comp_bg = crate::pbr_pipeline::PbrBindGroupCache::vol_fog(
+            &self.bind_group_cache, ctx.gpu, &vf.bgl, hdr_view, depth_view, shadow_view,
+            &self.pipelines.shadow_sampler, half_view, &self.pipelines.lights_buf, &self.pipelines.globals_buf, "me-render-vol-fog-composite-bg",
+        );
         run_fullscreen_pass(ctx, "vol_fog_composite_pass", "vol_fog_hdr", self.out_id, false, &vf.composite_pipe, &comp_bg, load, &["hdr_color", "main_depth", "shadow_csm_depth", "shadow sampler", "vol_fog_half", "local_lights", "frame globals"]);
     }
 }

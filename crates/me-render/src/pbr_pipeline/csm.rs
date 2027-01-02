@@ -23,6 +23,14 @@ impl CsmPlan {
         shadow_size: u32,
         draw_count: usize,
     ) -> Self {
+        let dir_light_dir = {
+            let n = dir_light_dir.normalize_or_zero();
+            if n.is_finite() && n.length_squared() >= 1e-4 {
+                n
+            } else {
+                Vec3::new(-0.4, -0.8, -0.4).normalize()
+            }
+        };
         let row2 = camera.view.row(2);
         let cam_forward = Vec3::new(-row2.x, -row2.y, -row2.z).normalize_or_zero();
         let cam_forward = if cam_forward.length_squared() < 1e-4 { Vec3::NEG_Z } else { cam_forward };
@@ -206,6 +214,25 @@ mod tests {
             for distance in [0.1, 10.0, 20.0] {
                 let p = vp.project_point3(pos + Vec3::NEG_Z * distance);
                 assert!(p.x.abs() < 1.0 && p.y.abs() < 1.0 && (0.0..=1.0).contains(&p.z), "{p:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn degenerate_dir_light_direction_produces_finite_cascades() {
+        let camera = ExtractedCamera::default();
+        for bad_dir in [
+            Vec3::ZERO,
+            Vec3::splat(f32::NAN),
+            Vec3::new(f32::INFINITY, 0.0, 0.0),
+            Vec3::new(1e-20, 0.0, 0.0),
+        ] {
+            for draw_count in [1, 16] {
+                let plan = CsmPlan::build(&camera, [128, 128], bad_dir, 72.0, None, 2048, draw_count);
+                assert!(plan.cascade_count >= 1);
+                for vp in &plan.light_vps {
+                    assert!(Mat4::from_cols_array_2d(vp).is_finite(), "non-finite CSM matrix for {bad_dir:?}");
+                }
             }
         }
     }

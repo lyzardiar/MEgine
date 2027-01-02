@@ -146,6 +146,15 @@ struct ReferenceTarget {
     format: wgpu::TextureFormat,
 }
 
+struct SrgbWorldTarget {
+    _texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    encoded: wgpu::TextureView,
+    encoded_format: wgpu::TextureFormat,
+    size: [u32; 2],
+    format: wgpu::TextureFormat,
+}
+
 struct CompositePipeline {
     pipeline: DebugPipeline,
     bindings: wgpu::BindGroupLayout,
@@ -154,8 +163,10 @@ struct CompositePipeline {
 #[derive(Default)]
 pub(crate) struct PixelPerfectRenderer {
     reference: Option<ReferenceTarget>,
-    srgb_world: Option<ReferenceTarget>,
+    srgb_world: Option<SrgbWorldTarget>,
     pipelines: HashMap<wgpu::TextureFormat, CompositePipeline>,
+    uniform_slots: [Option<(wgpu::Buffer, CompositeUniform)>; 2],
+    blit_bgs: Vec<(wgpu::TextureFormat, wgpu::Buffer, wgpu::TextureView, wgpu::BindGroup)>,
 }
 
 impl PixelPerfectRenderer {
@@ -170,6 +181,7 @@ impl PixelPerfectRenderer {
             });
             let view = texture.create_view(&Default::default());
             self.reference = Some(ReferenceTarget { _texture: texture, view, size, format });
+            self.blit_bgs.clear();
         }
         self.reference.as_ref().unwrap().view.clone()
     }
@@ -178,52 +190,82 @@ impl PixelPerfectRenderer {
     pub(crate) fn composite(&mut self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, inter: &wgpu::TextureView, target: &wgpu::TextureView, layout: PixelPerfectLayout, format: wgpu::TextureFormat,
         debug: &mut Option<&mut dyn FrameDebug3d>,
     ) {
-        self.blit(gpu, encoder, inter, target, format, CompositeUniform { offset: layout.offset.map(|v| v as i32), scale: layout.scale as i32, padding: 0 },
+        self.blit(gpu, encoder, inter, target, format, 0, CompositeUniform { offset: layout.offset.map(|v| v as i32), scale: layout.scale as i32, padding: 0 },
             "pixel_perfect_upscale", "pixel_perfect_blit", &["Integer offset and scale", "pixel-perfect reference color"], wgpu::LoadOp::Clear(wgpu::Color::BLACK), debug);
     }
 
     /// Render in an sRGB view for linear-light blending, then read the encoded bytes through its UNORM view.
     pub(crate) fn srgb_world_target(&mut self, gpu: &GpuDevice, size: [u32; 2], format: wgpu::TextureFormat) -> (wgpu::TextureView, wgpu::TextureView) {
         let srgb = format.add_srgb_suffix();
-        if self.srgb_world.as_ref().is_none_or(|target| target.size != size || target.format != srgb) {
+        if self.srgb_world.as_ref().is_none_or(|target| target.size != size || target.format != srgb || target.encoded_format != format) {
             let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("world sRGB composition"), size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
                 mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: srgb,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC, view_formats: &[format],
             });
             let view = texture.create_view(&Default::default());
-            self.srgb_world = Some(ReferenceTarget { _texture: texture, view, size, format: srgb });
+            let encoded = texture.create_view(&wgpu::TextureViewDescriptor {
+                label: Some("encoded world color"), format: Some(format), usage: Some(wgpu::TextureUsages::TEXTURE_BINDING), ..Default::default()
+            });
+            self.srgb_world = Some(SrgbWorldTarget { _texture: texture, view, encoded, encoded_format: format, size, format: srgb });
+            self.blit_bgs.clear();
         }
         let world = self.srgb_world.as_ref().unwrap();
-        let encoded = world._texture.create_view(&wgpu::TextureViewDescriptor {
-            label: Some("encoded world color"), format: Some(format), usage: Some(wgpu::TextureUsages::TEXTURE_BINDING), ..Default::default()
-        });
-        (world.view.clone(), encoded)
+        (world.view.clone(), world.encoded.clone())
     }
 
     pub(crate) fn resolve_srgb_world(&mut self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, encoded: &wgpu::TextureView,
         target: &wgpu::TextureView, format: wgpu::TextureFormat, load: wgpu::LoadOp<wgpu::Color>, debug: &mut Option<&mut dyn FrameDebug3d>,
     ) {
-        self.blit(gpu, encoder, encoded, target, format, CompositeUniform { offset: [0, 0], scale: 1, padding: 0 },
+        self.blit(gpu, encoder, encoded, target, format, 1, CompositeUniform { offset: [0, 0], scale: 1, padding: 0 },
             "world_srgb_resolve", "world_srgb_blit", &["Integer offset and scale", "encoded world color"], load, debug);
     }
 
     #[allow(clippy::too_many_arguments)]
     fn blit(&mut self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, inter: &wgpu::TextureView, target: &wgpu::TextureView, format: wgpu::TextureFormat,
-        uniforms: CompositeUniform, label: &'static str, draw: &'static str, inputs: &'static [&'static str], load: wgpu::LoadOp<wgpu::Color>, debug: &mut Option<&mut dyn FrameDebug3d>,
+        slot: usize, uniforms: CompositeUniform, label: &'static str, draw: &'static str, inputs: &'static [&'static str], load: wgpu::LoadOp<wgpu::Color>, debug: &mut Option<&mut dyn FrameDebug3d>,
     ) {
-        use wgpu::util::DeviceExt;
         let pipeline = self.pipelines.entry(format).or_insert_with(|| CompositePipeline::new(gpu, format));
-        let buffer = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("pixel-perfect composition uniforms"), contents: bytemuck::bytes_of(&uniforms), usage: wgpu::BufferUsages::UNIFORM,
-        });
-        let bindings = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("pixel-perfect composition textures"), layout: &pipeline.bindings,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(inter) },
-            ],
-        });
+        let buffer = match &mut self.uniform_slots[slot] {
+            Some((buf, last)) => {
+                if last.offset != uniforms.offset || last.scale != uniforms.scale {
+                    gpu.queue.write_buffer(buf, 0, bytemuck::bytes_of(&uniforms));
+                    *last = uniforms;
+                }
+                buf.clone()
+            }
+            slot_opt => {
+                let buf = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("pixel-perfect composition uniforms"),
+                    size: std::mem::size_of::<CompositeUniform>() as u64,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                gpu.queue.write_buffer(&buf, 0, bytemuck::bytes_of(&uniforms));
+                *slot_opt = Some((buf.clone(), uniforms));
+                buf
+            }
+        };
+        let bindings = if let Some(pos) = self.blit_bgs.iter().position(|(f, b, v, _)| *f == format && b == &buffer && v == inter) {
+            if pos + 1 != self.blit_bgs.len() {
+                let entry = self.blit_bgs.remove(pos);
+                self.blit_bgs.push(entry);
+            }
+            self.blit_bgs.last().unwrap().3.clone()
+        } else {
+            let bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("pixel-perfect composition textures"), layout: &pipeline.bindings,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(inter) },
+                ],
+            });
+            if self.blit_bgs.len() >= 6 {
+                self.blit_bgs.remove(0);
+            }
+            self.blit_bgs.push((format, buffer, inter.clone(), bg.clone()));
+            bg
+        };
         let info = debug.is_some().then(|| {
             let mut info = crate::frame_2d::color_pass(label, "target_color", target, load);
             info.color_full_write = uniforms.offset == [0, 0] && uniforms.scale == 1 && inter.texture().size() == target.texture().size();

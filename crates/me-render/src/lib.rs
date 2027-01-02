@@ -33,6 +33,7 @@ pub mod render_cpu_profile;
 #[cfg(feature = "editor-gizmos")]
 mod frame_debug_preview;
 pub mod gizmo;
+#[cfg(feature = "editor-gizmos")]
 mod gizmo_mesh;
 #[cfg(feature = "editor-gizmos")]
 pub mod overlay;

@@ -5,7 +5,6 @@ use crate::World2dSortKey;
 use me_gpu::{BindlessTextureTable, GpuDevice, LightMap2D, OrderedDrawInfo, OrderedDrawObserver, OrderedPassTrace, OrderedQuadDraw,
     OrderedQuadRenderer, OrderedQuadSpace, OrderedQuadStats, OrderedQuadStreamPass, QuadFilter, wgpu};
 use std::collections::HashMap;
-use wgpu::util::DeviceExt;
 
 pub(super) const COVERAGE: &str = "world_sprite_mask_coverage";
 
@@ -16,12 +15,22 @@ impl MaskDraw {
     pub(crate) fn new(key: World2dSortKey, mode: SpriteMaskInteraction) -> Self { Self { pair: (key.0, key.1), mode } }
 }
 
+struct MaskUniformSlot {
+    uniform: wgpu::Buffer,
+    cached_bg: Option<(wgpu::TextureView, wgpu::BindGroup)>,
+}
+
+type ResolveBgEntry = (wgpu::TextureFormat, Resolve, wgpu::TextureView, Option<wgpu::TextureView>, wgpu::BindGroup);
+
 #[derive(Default)]
 pub(crate) struct WorldMaskRenderer {
     targets: Option<Targets>,
     coverage: Option<CoveragePipeline>,
     resolve: HashMap<(wgpu::TextureFormat, Resolve), DebugPipeline>,
     samples: HashMap<(u16, u64), wgpu::TextureView>,
+    mask_slots: Vec<MaskUniformSlot>,
+    mask_slot_cursor: usize,
+    resolve_bgs: Vec<ResolveBgEntry>,
 }
 
 struct Targets {
@@ -68,6 +77,7 @@ impl WorldMaskRenderer {
                 masked: texture(gpu, "world_sprite_mask_draw", size, format, color | wgpu::TextureUsages::COPY_DST),
                 coverage: texture(gpu, COVERAGE, size, wgpu::TextureFormat::R8Unorm, color),
             });
+            self.resolve_bgs.clear();
         }
         self.targets.as_ref().unwrap().color.clone()
     }
@@ -77,6 +87,7 @@ impl WorldMaskRenderer {
     ) -> OrderedQuadStats {
         let mut result = OrderedQuadStats::default();
         self.samples.retain(|&(slot, generation), _| masks.iter().any(|mask| mask.sample.texture.texture == slot && mask.sample.page_generation == generation));
+        self.mask_slot_cursor = 0;
         let plan = |pair| masks.iter().enumerate().filter_map(move |(index, mask)| mask.contains(pair).then_some(index));
         let mut previous = None;
         let mut start = 0;
@@ -132,12 +143,35 @@ impl WorldMaskRenderer {
                 x: mask.axes[0].extend(0.0).to_array(), y: mask.axes[1].extend(0.0).to_array(), rect: descriptor.rect_px.map(|value| value as f32),
                 options: [mask.info.alpha_cutoff, u8::from(mask.flip[0]).into(), u8::from(mask.flip[1]).into(), u8::from(descriptor.filter == QuadFilter::Nearest).into()],
             };
-            let uniform = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("world Sprite Mask geometry"),
-                contents: bytemuck::bytes_of(&params), usage: wgpu::BufferUsages::UNIFORM });
-            bindings.push(gpu.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("world Sprite Mask sample"), layout: &pipeline.layout,
-                entries: &[wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(view) },
-                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&pipeline.linear) }] }));
+            let slot_idx = self.mask_slot_cursor;
+            self.mask_slot_cursor += 1;
+            if slot_idx >= self.mask_slots.len() {
+                let uniform = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("world Sprite Mask geometry"),
+                    size: std::mem::size_of::<MaskUniform>() as u64,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                self.mask_slots.push(MaskUniformSlot { uniform, cached_bg: None });
+            }
+            let slot = &mut self.mask_slots[slot_idx];
+            gpu.queue.write_buffer(&slot.uniform, 0, bytemuck::bytes_of(&params));
+            let bg = if let Some((cached_view, bg)) = &slot.cached_bg && cached_view == view {
+                bg.clone()
+            } else {
+                let bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("world Sprite Mask sample"),
+                    layout: &pipeline.layout,
+                    entries: &[
+                        wgpu::BindGroupEntry { binding: 0, resource: slot.uniform.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(view) },
+                        wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&pipeline.linear) },
+                    ],
+                });
+                slot.cached_bg = Some((view.clone(), bg.clone()));
+                bg
+            };
+            bindings.push(bg);
         }
         let mut info = color_pass("world_sprite_mask_establish", COVERAGE, &targets.coverage, wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT));
         info.color_camera_local = true;
@@ -189,11 +223,25 @@ impl WorldMaskRenderer {
     ) {
         let format = self.targets.as_ref().unwrap().format;
         let pipeline = self.resolve.entry((format, mode)).or_insert_with(|| resolve_pipeline(gpu, format, mode));
-        let layout = pipeline.raw.get_bind_group_layout(0);
-        let sample = |binding, view| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(view) };
-        let entries = [sample(0, source), sample(1, coverage)];
-        let entries = &entries[..if mode == Resolve::Copy { 1 } else { 2 }];
-        let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("world Sprite Mask resolve"), layout: &layout, entries });
+        let cov_key = (mode != Resolve::Copy).then_some(coverage);
+        let group = if let Some(pos) = self.resolve_bgs.iter().position(|(f, m, s, c, _)| *f == format && *m == mode && s == source && c.as_ref() == cov_key) {
+            if pos + 1 != self.resolve_bgs.len() {
+                let entry = self.resolve_bgs.remove(pos);
+                self.resolve_bgs.push(entry);
+            }
+            self.resolve_bgs.last().unwrap().4.clone()
+        } else {
+            let layout = pipeline.raw.get_bind_group_layout(0);
+            let sample = |binding, view| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(view) };
+            let entries = [sample(0, source), sample(1, coverage)];
+            let entries = &entries[..if mode == Resolve::Copy { 1 } else { 2 }];
+            let bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("world Sprite Mask resolve"), layout: &layout, entries });
+            if self.resolve_bgs.len() >= 12 {
+                self.resolve_bgs.remove(0);
+            }
+            self.resolve_bgs.push((format, mode, source.clone(), cov_key.cloned(), bg.clone()));
+            bg
+        };
         let mut info = color_pass("world_sprite_mask_resolve", "target_color", target, wgpu::LoadOp::Load);
         info.color_full_write = mode == Resolve::Copy && source.texture().size() == target.texture().size();
         let mut pass = begin_pass(encoder, debug, pass_desc(&info, &[color_attachment(&info)]), Some(&info));

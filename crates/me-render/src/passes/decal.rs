@@ -105,10 +105,11 @@ pub(crate) struct DecalPipelines {
     pipes: [DebugPipeline; 3],
     cube_vb: wgpu::Buffer,
     decals_buf: wgpu::Buffer,
+    scratch_decals: std::sync::Mutex<(Vec<GpuDecal>, Option<(usize, [u64; 2])>)>,
 }
 
 impl DecalPipelines {
-    pub(crate) fn new(gpu: &GpuDevice, msaa: bool) -> Self {
+    pub(crate) fn new(gpu: &GpuDevice, msaa: bool, cache: Option<&wgpu::PipelineCache>) -> Self {
         use super::fullscreen::{sampler_entry, storage_ro_entry, tex_entry, uniform_entry};
         let shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("me-render-decal-box"),
@@ -174,7 +175,7 @@ impl DecalPipelines {
                     })],
                 }),
                 multiview_mask: None,
-                cache: None,
+                cache,
             })
         });
         let cube_vb = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -188,12 +189,13 @@ impl DecalPipelines {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        Self { bgl, pipes, cube_vb, decals_buf }
+        Self { bgl, pipes, cube_vb, decals_buf, scratch_decals: std::sync::Mutex::new((Vec::new(), None)) }
     }
 }
 
 pub(crate) struct DecalPassNode {
     pub(crate) pipelines: Arc<SharedPipelines>,
+    pub(crate) bind_group_cache: Arc<std::sync::Mutex<crate::pbr_pipeline::PbrBindGroupCache>>,
     pub(crate) views: SceneTextureViews,
     pub(crate) decals: Arc<Vec<(ExtractedDecal, u32)>>,
     pub(crate) depth_id: GraphResourceId,
@@ -217,7 +219,10 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for DecalPassNode {
         let max_albedo = self.views.albedo.texture().size().depth_or_array_layers.saturating_sub(1);
         let max_normal = self.views.normal.texture().size().depth_or_array_layers.saturating_sub(1);
         let max_orm = self.views.orm.texture().size().depth_or_array_layers.saturating_sub(1);
-        let gpu_decals: Vec<GpuDecal> = self.decals.iter().take(MAX_DECALS).map(|(d, mask)| GpuDecal {
+        let mut guard = dp.scratch_decals.lock().unwrap();
+        let (gpu_decals, last_upload) = &mut *guard;
+        gpu_decals.clear();
+        gpu_decals.extend(self.decals.iter().take(MAX_DECALS).map(|(d, mask)| GpuDecal {
             model: d.model.to_cols_array_2d(),
             inv_model: d.inv_model.to_cols_array_2d(),
             base_color: d.base_color,
@@ -230,26 +235,30 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for DecalPassNode {
                 u32::from(d.channel_mask),
             ],
             layers: [*mask, d.blend_mode.as_u32(), 0, 0],
-        }).collect();
-        ctx.gpu.queue.write_buffer(&dp.decals_buf, 0, bytemuck::cast_slice(&gpu_decals));
+        }));
+        let sig = (gpu_decals.len(), crate::clustered_lights::hash_words_u64(bytemuck::cast_slice(gpu_decals)));
+        if *last_upload != Some(sig) {
+            ctx.gpu.queue.write_buffer(&dp.decals_buf, 0, bytemuck::cast_slice(gpu_decals));
+            *last_upload = Some(sig);
+        }
 
         let hdr_view = ctx.view(self.hdr_id).expect("hdr view");
-        let bg = ctx.gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("me-render-decal-bg"),
-            layout: &dp.bgl,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: self.pipelines.globals_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: dp.decals_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: if msaa { 6 } else { 2 }, resource: wgpu::BindingResource::TextureView(depth_view) },
-                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&self.views.albedo) },
-                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&self.views.material_sampler) },
-                wgpu::BindGroupEntry { binding: if msaa { 7 } else { 5 }, resource: wgpu::BindingResource::TextureView(receiver_view) },
-                wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(&self.views.normal) },
-                wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(&self.views.orm) },
-                wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(&self.views.env_hdr) },
-                wgpu::BindGroupEntry { binding: 11, resource: wgpu::BindingResource::Sampler(&self.pipelines.env_sampler) },
-            ],
-        });
+        let bg = crate::pbr_pipeline::PbrBindGroupCache::decal(
+            &self.bind_group_cache,
+            ctx.gpu,
+            &dp.bgl,
+            msaa,
+            &self.pipelines.globals_buf,
+            &dp.decals_buf,
+            depth_view,
+            &self.views.albedo,
+            &self.views.material_sampler,
+            receiver_view,
+            &self.views.normal,
+            &self.views.orm,
+            &self.views.env_hdr,
+            &self.pipelines.env_sampler,
+        );
         let desc = wgpu::RenderPassDescriptor {
             label: Some("projected_decals_pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {

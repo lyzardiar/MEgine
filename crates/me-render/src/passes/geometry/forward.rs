@@ -68,20 +68,33 @@ fn draw_transparent_particles_wire(
     totals: &mut MeshTotals,
 ) {
     if debug_mode != 4 {
-        let mut sorted: Vec<&DrawPacket> = draws
+        let mut iter = draws
             .iter()
-            .filter(|pkt| pkt.draws_transparent() && (!skip_standard_transparents || pkt.surface_pipeline.is_some()))
-            .collect();
-        if sorted.len() > 1 {
-            sorted.sort_by(|a, b| {
-                b.sort_depth
-                    .total_cmp(&a.sort_depth)
-                    .then_with(|| a.entity.to_bits().cmp(&b.entity.to_bits()))
-                    .then_with(|| a.obj_idx.cmp(&b.obj_idx))
-            });
-        }
+            .filter(|pkt| pkt.draws_transparent() && (!skip_standard_transparents || pkt.surface_pipeline.is_some()));
+        let mut single = [None; 1];
+        let mut owned_sorted: Vec<&DrawPacket> = Vec::new();
+        let slice: &[&DrawPacket] = if let Some(first) = iter.next() {
+            if let Some(second) = iter.next() {
+                owned_sorted.push(first);
+                owned_sorted.push(second);
+                owned_sorted.extend(iter);
+                owned_sorted.sort_by(|a, b| {
+                    b.sort_depth
+                        .total_cmp(&a.sort_depth)
+                        .then_with(|| a.entity.to_bits().cmp(&b.entity.to_bits()))
+                        .then_with(|| a.obj_idx.cmp(&b.obj_idx))
+                });
+                &owned_sorted
+            } else {
+                single[0] = Some(first);
+                // Safe because `single[0]` is `Some(first)` right above.
+                std::slice::from_ref(single[0].as_ref().unwrap())
+            }
+        } else {
+            &[]
+        };
         let mut current = None;
-        for pkt in sorted {
+        for &pkt in slice {
             let skinned = pkt.skin_mesh.is_some();
             let lightmapped = !skinned && pkt.uv2_mesh.is_some();
             let state = (skinned, lightmapped, pkt.surface_pipeline);
@@ -284,7 +297,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
                     drew = true;
                 }
                 if let Some(tp) = self.pipelines.terrain_if_init() {
-                    if tp.draw_forward(ctx.gpu, &self.pipelines, &self.views, shadow_view, &mut pass, msaa, receiver_view.is_some()) > 0 {
+                    if tp.draw_forward(ctx.gpu, &self.pipelines, &self.bind_group_cache, &self.views, shadow_view, &mut pass, msaa, receiver_view.is_some()) > 0 {
                         drew = true;
                     }
                     pass.set_bind_group(0, &bg, &[]);

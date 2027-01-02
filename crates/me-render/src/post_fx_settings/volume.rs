@@ -206,16 +206,27 @@ pub fn evaluate_post_process_volumes(
     camera_pos: [f32; 3],
     volumes: &[(&WorldTransform, &PostProcessVolume3D)],
 ) -> SceneEnvironment {
-    let mut env = *base;
     if volumes.is_empty() {
-        return env;
+        return *base;
     }
+    evaluate_post_process_volumes_iter(base, camera_pos, volumes.iter().copied())
+}
+
+pub(crate) fn evaluate_post_process_volumes_iter<'a>(
+    base: &SceneEnvironment,
+    camera_pos: [f32; 3],
+    volumes: impl IntoIterator<Item = (&'a WorldTransform, &'a PostProcessVolume3D)>,
+) -> SceneEnvironment {
+    let mut env = *base;
     let mut ordered: Vec<(usize, &WorldTransform, &PostProcessVolume3D)> = volumes
-        .iter()
+        .into_iter()
         .enumerate()
         .filter(|(_, (_, vol))| vol.enabled)
-        .map(|(idx, (wt, vol))| (idx, *wt, *vol))
+        .map(|(idx, (wt, vol))| (idx, wt, vol))
         .collect();
+    if ordered.is_empty() {
+        return env;
+    }
     ordered.sort_by_key(|(idx, _, vol)| (vol.priority, *idx));
 
     for (_, wt, vol) in ordered {

@@ -134,3 +134,94 @@ fn transparent_msaa_disabled_when_mid_pass_splits_frame() {
     assert!(!use_transparent_msaa(true, should_split_for_mid(false, false, true, false)));
     assert!(!use_transparent_msaa(true, should_split_for_mid(false, false, false, true)));
 }
+
+#[test]
+fn singular_view_proj_falls_back_to_identity_inverse() {
+    let singular = me_base::Mat4::from_diagonal(me_base::Vec4::new(1.0, 1.0, 0.0, 1.0));
+    assert_eq!(globals::safe_inv_view_proj(singular), me_base::Mat4::IDENTITY);
+    assert_eq!(globals::safe_inv_view_proj(me_base::Mat4::ZERO), me_base::Mat4::IDENTITY);
+    let nan_mat = me_base::Mat4::from_diagonal(me_base::Vec4::splat(f32::NAN));
+    assert_eq!(globals::safe_inv_view_proj(nan_mat), me_base::Mat4::IDENTITY);
+    let valid = glam::camera::rh::proj::directx::perspective(60.0_f32.to_radians(), 16.0 / 9.0, 0.1, 100.0);
+    let inv = globals::safe_inv_view_proj(valid);
+    assert!(inv.is_finite());
+    assert!((inv * valid).abs_diff_eq(me_base::Mat4::IDENTITY, 1e-4));
+}
+
+#[test]
+fn cluster_params_disabled_when_projection_singular_or_view_non_finite() {
+    let valid = glam::camera::rh::proj::directx::perspective(60.0_f32.to_radians(), 16.0 / 9.0, 0.25, 250.0);
+    let mut singular_x = valid;
+    singular_x.x_axis.x = 0.0;
+    let mut singular_y = valid;
+    singular_y.y_axis.y = 0.0;
+    let nan_view = me_base::Mat4::from_diagonal(me_base::Vec4::splat(f32::NAN));
+
+    // Confirm extract_perspective_near_far still returns Some on singular x/y axes.
+    assert!(crate::clustered_lights::extract_perspective_near_far(singular_x).is_some());
+    assert!(crate::clustered_lights::extract_perspective_near_far(singular_y).is_some());
+    assert!(globals::resolve_cluster_nf(me_base::Mat4::IDENTITY, valid).is_some());
+
+    let env = crate::SceneEnvironment::default();
+    let urp = crate::RenderPipelineAsset::default();
+    let camera = crate::ExtractedCamera::default();
+    let csm = super::super::csm::CsmPlan::default();
+    let build = |cluster_nf| {
+        globals::build_frame_globals(globals::FrameGlobalsInput {
+            env: &env,
+            urp: &urp,
+            camera: &camera,
+            size: [1280, 720],
+            internal_size: [1280, 720],
+            output_format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            debug_mode: 0,
+            msaa_4x: false,
+            linear_capture: false,
+            solid_clear: true,
+            clear_color: [0.0; 4],
+            fog_lin: [0.0; 4],
+            cam_fwd: Vec3::NEG_Z,
+            view_proj_mat: me_base::Mat4::IDENTITY,
+            inv_view_proj_mat: me_base::Mat4::IDENTITY,
+            unjittered_view_proj_mat: me_base::Mat4::IDENTITY,
+            prev_view_proj_mat: me_base::Mat4::IDENTITY,
+            csm: &csm,
+            sun_resolution: None,
+            shadow_size: 1,
+            sun_layers: 0,
+            dir_light: crate::extract::ExtractedDirLight::default(),
+            gpu_lights_len: 32,
+            local_vps: [[[[0.0; 4]; 4]; LOCAL_SHADOW_FACES]; MAX_LOCAL_SHADOWS],
+            first_probe: [0.0; 4],
+            extra_reflection_probes: [[0.0; 4]; crate::reflection_probe::MAX_REFLECTION_PROBES - 1],
+            reflection_probe_count: 0,
+            reflection_probe_boxes_min: [[0.0; 4]; crate::reflection_probe::MAX_REFLECTION_PROBES],
+            reflection_probe_boxes_max: [[0.0; 4]; crate::reflection_probe::MAX_REFLECTION_PROBES],
+            env_mip_counts: [1, 1],
+            surface_time: 0.0,
+            wind_params: [0.0; 4],
+            wind_extra: [0.0; 4],
+            dof_active: false,
+            motion_blur_active: false,
+            cg_allow: false,
+            ssr_active: false,
+            vol_fog_active: false,
+            taa_active: false,
+            taa_slot: None,
+            cluster_active: true,
+            cluster_nf,
+            has_additive_particles: false,
+        })
+    };
+
+    for (view, proj) in [
+        (me_base::Mat4::IDENTITY, singular_x),
+        (me_base::Mat4::IDENTITY, singular_y),
+        (nan_view, valid),
+    ] {
+        let nf = globals::resolve_cluster_nf(view, proj);
+        assert!(nf.is_none());
+        assert_eq!(build(nf).cluster_params_1[3], 0);
+    }
+    assert_eq!(build(globals::resolve_cluster_nf(me_base::Mat4::IDENTITY, valid)).cluster_params_1[3], 1);
+}

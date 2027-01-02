@@ -39,11 +39,12 @@ pub(crate) struct WaterPipelines {
     bgl: wgpu::BindGroupLayout,
     pipe: DebugPipeline,
     uniform_buf: wgpu::Buffer,
+    scratch_waters: Mutex<(Vec<GpuWaterSurface>, Option<(usize, [u64; 2])>)>,
     meshes: Mutex<HashMap<u32, CachedWaterMesh>>,
 }
 
 impl WaterPipelines {
-    pub(crate) fn new(gpu: &GpuDevice) -> Self {
+    pub(crate) fn new(gpu: &GpuDevice, cache: Option<&wgpu::PipelineCache>) -> Self {
         use super::fullscreen::{sampler_entry, storage_ro_entry, tex_2d_entry, uniform_entry};
         let shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("me-render-water-surface"),
@@ -111,7 +112,7 @@ impl WaterPipelines {
                 })],
             }),
             multiview_mask: None,
-            cache: None,
+            cache,
         });
         let uniform_buf = gpu.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("me-render-water-buf"),
@@ -119,7 +120,7 @@ impl WaterPipelines {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        Self { bgl, pipe, uniform_buf, meshes: Mutex::new(HashMap::new()) }
+        Self { bgl, pipe, uniform_buf, scratch_waters: Mutex::new((Vec::new(), None)), meshes: Mutex::new(HashMap::new()) }
     }
 
     fn ensure_mesh(&self, gpu: &GpuDevice, subdivisions: u32) -> (wgpu::Buffer, wgpu::Buffer, u32) {
@@ -150,6 +151,7 @@ impl WaterPipelines {
 
 pub(crate) struct WaterPassNode {
     pub(crate) pipelines: Arc<SharedPipelines>,
+    pub(crate) bind_group_cache: Arc<std::sync::Mutex<crate::pbr_pipeline::PbrBindGroupCache>>,
     pub(crate) env_hdr_view: wgpu::TextureView,
     pub(crate) waters: Arc<Vec<ExtractedWaterSurface>>,
     pub(crate) depth_id: GraphResourceId,
@@ -183,11 +185,11 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for WaterPassNode {
             },
         );
 
-        let gpu_waters: Vec<GpuWaterSurface> = self
-            .waters
-            .iter()
-            .take(MAX_WATER_SURFACES)
-            .map(|w| {
+        {
+            let mut guard = wp.scratch_waters.lock().unwrap();
+            let (gpu_waters, last_upload) = &mut *guard;
+            gpu_waters.clear();
+            gpu_waters.extend(self.waters.iter().take(MAX_WATER_SURFACES).map(|w| {
                 let s = w.settings;
                 let sx = s.plane_size[0].abs().max(0.01);
                 let sz = s.plane_size[1].abs().max(0.01);
@@ -200,27 +202,27 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for WaterPassNode {
                     surface_params: [s.fresnel_power, s.specular_roughness, s.foam_depth, 0.0],
                     foam_color: [s.foam_color[0], s.foam_color[1], s.foam_color[2], 0.0],
                 }
-            })
-            .collect();
-        ctx.gpu.queue.write_buffer(&wp.uniform_buf, 0, bytemuck::cast_slice(&gpu_waters));
+            }));
+            let sig = (gpu_waters.len(), crate::clustered_lights::hash_words_u64(bytemuck::cast_slice(gpu_waters)));
+            if *last_upload != Some(sig) {
+                ctx.gpu.queue.write_buffer(&wp.uniform_buf, 0, bytemuck::cast_slice(gpu_waters));
+                *last_upload = Some(sig);
+            }
+        }
 
         let is_gl = ctx.gpu.caps.backend == wgpu::Backend::Gl;
-        let mut bg_entries = vec![
-            wgpu::BindGroupEntry { binding: 0, resource: self.pipelines.globals_buf.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 1, resource: wp.uniform_buf.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(copy_view) },
-        ];
-        if !is_gl {
-            bg_entries.push(wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(depth_view) });
-        }
-        bg_entries.push(wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&self.env_hdr_view) });
-        bg_entries.push(wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(&self.pipelines.linear_sampler) });
-        bg_entries.push(wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(&self.pipelines.env_sampler) });
-        let bg = ctx.gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("me-render-water-bg"),
-            layout: &wp.bgl,
-            entries: &bg_entries,
-        });
+        let bg = crate::pbr_pipeline::PbrBindGroupCache::water(
+            &self.bind_group_cache,
+            ctx.gpu,
+            &wp.bgl,
+            &self.pipelines.globals_buf,
+            &wp.uniform_buf,
+            copy_view,
+            (!is_gl).then_some(depth_view),
+            &self.env_hdr_view,
+            &self.pipelines.linear_sampler,
+            &self.pipelines.env_sampler,
+        );
         let desc = wgpu::RenderPassDescriptor {
             label: Some("water_surfaces_pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {

@@ -1,7 +1,7 @@
 //! Weighted Blended Order-Independent Transparency (WBOIT) render graph node.
 
 use super::*;
-use super::fullscreen::{make_fullscreen_pipe, run_fullscreen_pass, tex_2d_entry};
+use super::fullscreen::{build_fullscreen_stage, tex_2d_entry};
 use super::geometry::{FORWARD_BINDINGS, bind_mesh_streams};
 use crate::pbr_pipeline::frame_debug_3d::{DebugEventKind, DebugPass, DebugPipeline, begin_pass, close_pass, encode_draw};
 use me_gpu::GpuDevice;
@@ -18,22 +18,22 @@ pub(crate) struct WboitPipelines {
 }
 
 impl WboitPipelines {
-    pub(crate) fn new(gpu: &GpuDevice) -> Self {
+    pub(crate) fn new(gpu: &GpuDevice, cache: Option<&wgpu::PipelineCache>) -> Self {
         let shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("me-render-wboit-composite"),
             source: wgpu::ShaderSource::Wgsl(WBOIT_COMPOSITE_WGSL.into()),
         });
         let tex_entry = |binding| tex_2d_entry(binding, wgpu::TextureSampleType::Float { filterable: false }, false);
-        let comp_bgl = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("me-render-wboit-comp-bgl"),
-            entries: &[tex_entry(0), tex_entry(1)],
-        });
-        let layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("me-render-wboit-comp-pl"),
-            bind_group_layouts: &[Some(&comp_bgl)],
-            immediate_size: 0,
-        });
-        let comp_pipe = make_fullscreen_pipe(gpu, "me-render-wboit-comp-pipe", &shader, &layout, "fs_wboit_composite", wgpu::TextureFormat::Rgba16Float, Some(wgpu::BlendState::ALPHA_BLENDING));
+        let (comp_bgl, comp_pipe) = build_fullscreen_stage(
+            gpu,
+            "me-render-wboit-comp-pipe",
+            &shader,
+            &[tex_entry(0), tex_entry(1)],
+            "fs_wboit_composite",
+            wgpu::TextureFormat::Rgba16Float,
+            Some(wgpu::BlendState::ALPHA_BLENDING),
+            cache,
+        );
         Self { comp_bgl, comp_pipe }
     }
 }
@@ -170,15 +170,10 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for WboitPassNode {
         if ctx.is_stopped() { return; }
 
         let wp = self.pipelines.wboit(ctx.gpu);
-        let comp_bg = ctx.gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("me-render-wboit-comp-bg"),
-            layout: &wp.comp_bgl,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(accum_view) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(reveal_view) },
-            ],
-        });
-        run_fullscreen_pass(ctx, "wboit_composite_pass", "hdr_color", self.hdr_id, false, &wp.comp_pipe, &comp_bg, wgpu::LoadOp::Load, &["wboit_accum", "wboit_reveal"]);
+        let comp_bg = crate::pbr_pipeline::PbrBindGroupCache::wboit_comp(
+            &self.bind_group_cache, ctx.gpu, &wp.comp_bgl, accum_view, reveal_view,
+        );
+        super::fullscreen::run_fullscreen_pass(ctx, "wboit_composite_pass", "hdr_color", self.hdr_id, false, &wp.comp_pipe, &comp_bg, wgpu::LoadOp::Load, &["wboit_accum", "wboit_reveal"]);
     }
 }
 
