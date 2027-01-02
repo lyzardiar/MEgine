@@ -403,7 +403,7 @@ impl PhysicsWorld3D {
         removed_colliders.extend(self.entity_to_collider.keys().copied().filter(|entity| states.get(entity).and_then(|state| state.collider.as_ref()).is_none()));
         me_base::sort::sort_unstable_by_key(removed_colliders, |&entity| order_key(&self.orders, entity));
         for &entity in removed_colliders.iter() {
-            let binding = self.entity_to_collider.remove(&entity).unwrap();
+            let Some(binding) = self.entity_to_collider.remove(&entity) else { continue; };
             self.collider_to_entity.remove(&binding.handle);
             self.collider_set.remove(binding.handle, &mut self.island_manager, &mut self.rigid_body_set, &mut self.soft_body_set, true);
             self.removed_colliders = true;
@@ -421,11 +421,14 @@ impl PhysicsWorld3D {
                 self.collider_set.set_parent(binding.handle, None, &mut self.rigid_body_set);
                 binding.aabb_dirty = true;
             }
-            let binding = self.entity_to_body.remove(&entity).unwrap();
+            let Some(binding) = self.entity_to_body.remove(&entity) else { continue; };
             self.body_to_entity.remove(&binding.handle);
+            self.script_forces.remove(&binding.handle);
             if let Some(state) = states.get(&entity) && let Some(config) = state.body {
                 self.sync_body(entity, config, state.frame.pose());
-                self.rebind_body_joints_3d(binding.handle, self.body_handle(entity).expect("rebuilt rigid body"));
+                if let Some(new_handle) = self.body_handle(entity) {
+                    self.rebind_body_joints_3d(binding.handle, new_handle);
+                }
             }
             self.rigid_body_set.remove(binding.handle, &mut self.island_manager, &mut self.collider_set, &mut self.impulse_joint_set,
                 &mut self.multibody_joint_set, &mut self.soft_body_set, true);
@@ -669,10 +672,10 @@ impl PhysicsWorld3D {
         hierarchy.clear();
         bodies.clear();
         bodies.extend(self.entity_to_body.iter().filter_map(|(&entity, binding)| {
-            let body = &self.rigid_body_set[binding.handle];
+            let body = self.rigid_body_set.get(binding.handle)?;
             (!body.is_fixed() && !body.is_sleeping()).then(|| {
                 // Rapier changes poses without changing the ECS hierarchy.
-                (frames[&entity].depth, order_key(&self.orders, entity), entity, *body.position())
+                (frames.get(&entity).map_or(0, |f| f.depth), order_key(&self.orders, entity), entity, *body.position())
             })
         }));
         me_base::sort::sort_unstable_by_key(&mut bodies, |&(depth, order, ..)| (depth, order));
@@ -681,12 +684,16 @@ impl PhysicsWorld3D {
             let frame = hierarchy_transform_with_path(world, entity, &mut hierarchy, path);
             let parent = world.get::<ParentEntity>(entity).map_or_else(TransformFrame3D::default, |link| hierarchy_transform_with_path(world, link.0, &mut hierarchy, path));
             let mut observed = frame.pose();
-            if let Some(local) = local_from_pose(local, pose, frame, parent) {
-                *world.get_mut::<LocalTransform>(entity).unwrap() = local;
+            if let Some(local) = local_from_pose(local, pose, frame, parent)
+                && let Some(mut slot) = world.get_mut::<LocalTransform>(entity)
+            {
+                *slot = local;
                 hierarchy.remove(&entity);
                 observed = hierarchy_transform_with_path(world, entity, &mut hierarchy, path).pose();
             }
-            self.entity_to_body.get_mut(&entity).unwrap().observed_pose = observed;
+            if let Some(binding) = self.entity_to_body.get_mut(&entity) {
+                binding.observed_pose = observed;
+            }
         }
         self.scratch.writeback_hierarchy = hierarchy;
         self.scratch.writeback_bodies = bodies;
@@ -714,9 +721,19 @@ fn configure_body(body: &mut RigidBody, config: RigidBody3D, previous: Option<Ri
 }
 
 fn kinematic_target(pose: Pose, config: RigidBody3D, dt: f32) -> Pose {
+    let linear = Vec3::from_array(config.linear_velocity);
+    let translation = if linear.is_finite() { pose.translation + linear * dt } else { pose.translation };
     let angular = Vec3::from_array(std::array::from_fn(|i| if config.lock_rotation[i] { 0.0 } else { config.angular_velocity[i] }));
-    Pose::from_parts(pose.translation + Vec3::from_array(config.linear_velocity) * dt,
-        (Quat::from_scaled_axis(angular * dt) * pose.rotation).normalize())
+    let delta = if angular.is_finite() { Quat::from_scaled_axis(angular * dt) } else { Quat::IDENTITY };
+    let raw = delta * pose.rotation;
+    let len_sq = raw.length_squared();
+    let rotation = if len_sq.is_finite() && len_sq > 1e-12 {
+        let q = raw.normalize();
+        if q.is_finite() { q } else { Quat::IDENTITY }
+    } else {
+        Quat::IDENTITY
+    };
+    Pose::from_parts(translation, rotation)
 }
 
 /// Store authoring settings and immediately apply their sanitized gravity.
@@ -757,4 +774,59 @@ pub(crate) fn step_physics_3d_system(world: &mut World, query: &mut PhysicsQuery
         crate::vehicle3d_solver::sync_vehicle_visual_wheels(world);
         physics.orders.retain(|entity, _| world.get_entity(*entity).is_ok());
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn body_kind_change_clears_stale_script_force_handle() {
+        let mut world = World::new();
+        world.insert_resource(PhysicsWorld3D::default());
+        world.insert_resource(PhysicsSettings3D::default());
+        let entity = world
+            .spawn((
+                LocalTransform::IDENTITY,
+                RigidBody3D {
+                    kind: BodyKind::Dynamic,
+                    ..Default::default()
+                },
+            ))
+            .id();
+
+        sync_bodies_and_colliders_3d(&mut world);
+        let old_handle = world.resource::<PhysicsWorld3D>().body_handle(entity).unwrap();
+        assert!(world.resource_mut::<PhysicsWorld3D>().apply_force(entity, Vec3::new(0.0, 10.0, 0.0)));
+        assert!(world.resource::<PhysicsWorld3D>().script_forces.contains_key(&old_handle));
+
+        world.get_mut::<RigidBody3D>(entity).unwrap().kind = BodyKind::KinematicPosition;
+        sync_bodies_and_colliders_3d(&mut world);
+
+        let physics = world.resource::<PhysicsWorld3D>();
+        assert!(!physics.script_forces.contains_key(&old_handle));
+        assert!(physics.script_forces.is_empty());
+        let new_handle = physics.body_handle(entity).unwrap();
+        assert_ne!(new_handle, old_handle);
+    }
+
+    #[test]
+    fn kinematic_target_guards_degenerate_rotation_and_non_finite_velocity() {
+        let zero_rot = Pose::from_parts(Vec3::ZERO, Quat::from_xyzw(0.0, 0.0, 0.0, 0.0));
+        let target = kinematic_target(zero_rot, RigidBody3D::default(), 1.0 / 60.0);
+        assert!(target.rotation.is_finite());
+        assert_eq!(target.rotation, Quat::IDENTITY);
+
+        let pos = Vec3::new(1.0, 2.0, 3.0);
+        let config = RigidBody3D {
+            linear_velocity: [f32::NAN, 1.0, 0.0],
+            angular_velocity: [f32::INFINITY, 0.0, 0.0],
+            ..Default::default()
+        };
+        let target2 = kinematic_target(Pose::from_parts(pos, Quat::IDENTITY), config, 1.0 / 60.0);
+        assert!(target2.translation.is_finite());
+        assert_eq!(target2.translation, pos);
+        assert!(target2.rotation.is_finite());
+        assert_eq!(target2.rotation, Quat::IDENTITY);
+    }
 }

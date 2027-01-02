@@ -78,14 +78,17 @@ fn rv01_dry_bits_legacy_and_insert_states() {
         match mode {
             0 => assert!(matches!(AudioMixerAsset::load_state(&root), AudioMixerLoadState::Legacy)),
             1..=3 => {
-                // Use canonical group and snapshot values with each legacy version spelling.
+                // Legacy schema versions (< 8) are strictly rejected while unreleased.
+                let _ = fs::remove_file(&path);
                 asset.save(&root).unwrap();
                 let current = fs::read_to_string(&path).unwrap();
                 let version = match mode { 1 => "schema_version: 1,", 2 => "", _ => "schema_version: 2," };
                 let legacy = current.replace(&format!("schema_version: {AUDIO_MIXER_SCHEMA_VERSION},"), version);
                 assert_ne!(legacy, current);
                 fs::write(&path, legacy.as_bytes()).unwrap();
-                source = Some(legacy.into_bytes());
+                assert!(matches!(AudioMixerAsset::load_state(&root), AudioMixerLoadState::BlockedCorruptFile(_)));
+                let _ = fs::remove_file(&path);
+                continue;
             }
             _ => {
                 let group = asset.groups.iter_mut().find(|g| g.id == MixerGroupId::SFX).unwrap();

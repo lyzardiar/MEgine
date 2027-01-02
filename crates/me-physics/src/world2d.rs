@@ -530,7 +530,7 @@ impl PhysicsWorld2D {
         bodies.clear();
         hierarchy.clear();
         bodies.extend(self.entity_to_body.iter().filter_map(|(&entity, binding)| {
-            let body = &self.rigid_body_set[binding.handle];
+            let body = self.rigid_body_set.get(binding.handle)?;
             (binding.display.writeback_reset || (!body.is_fixed() && !body.is_sleeping()))
                 .then(|| (hierarchy_transform(world, entity, &mut pre_step).depth, entity, *body.position()))
         }));
@@ -543,12 +543,16 @@ impl PhysicsWorld2D {
             let parent = world.get::<ParentEntity>(entity).map(|link| hierarchy_transform(world, link.0, &mut hierarchy).matrix);
             let polygon = self.polygon_cache.contains_key(&entity);
             let mut observed_pose = frame.pose;
-            if let Some(result) = local_from_pose(local, pose, frame, parent, polygon) {
-                *world.get_mut::<LocalTransform>(entity).unwrap() = result;
+            if let Some(result) = local_from_pose(local, pose, frame, parent, polygon)
+                && let Some(mut slot) = world.get_mut::<LocalTransform>(entity)
+            {
+                *slot = result;
                 hierarchy.remove(&entity);
                 observed_pose = TransformFrame::new(hierarchy_transform(world, entity, &mut hierarchy).matrix, &result).pose;
             }
-            self.entity_to_body.get_mut(&entity).unwrap().observed_pose = observed_pose;
+            if let Some(binding) = self.entity_to_body.get_mut(&entity) {
+                binding.observed_pose = observed_pose;
+            }
         }
         self.scratch.writeback_pre_step = pre_step;
         self.scratch.writeback_bodies = bodies;
@@ -596,8 +600,12 @@ fn push_transform(bodies: &mut RigidBodySet, binding: &mut BodyBinding, pose: Po
             pose
         } else {
             let angular_velocity = if config.lock_rotation { 0.0 } else { config.angular_velocity };
+            let linear_velocity = Vec2::from_array(config.linear_velocity);
             let current = bodies[handle].position();
-            Pose::new(current.translation + Vec2::from_array(config.linear_velocity) * dt, current.rotation.angle() + angular_velocity * dt)
+            let translation = if linear_velocity.is_finite() { current.translation + linear_velocity * dt } else { current.translation };
+            let angle = current.rotation.angle();
+            let next_angle = if angle.is_finite() && angular_velocity.is_finite() { angle + angular_velocity * dt } else { 0.0 };
+            Pose::new(translation, next_angle)
         };
         if target.translation.is_finite() && target.rotation.angle().is_finite() && pose_changed(*bodies[handle].next_position(), target) {
             bodies[handle].set_next_kinematic_position(target);

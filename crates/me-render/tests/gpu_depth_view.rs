@@ -44,7 +44,7 @@ fn depth_view_gpu_pixels_measure_axial_scene_units_in_both_projections() {
 
     let eye = Vec3::new(7.0, -3.0, 11.0);
     let mut scene = ExtractedScene::material_preview(None, 1.0);
-    let mut slab = scene.draws[0];
+    let mut slab = scene.draws[0].clone();
     slab.mesh_id = 0; // Unit cube, with its front face at local Z = +0.5.
     slab.dynamic_occlusion = false;
     scene.env.exposure_ev = 4.0;

@@ -2,7 +2,7 @@
 use crate::{AudioError, PlaybackState, decoder::Decoder, render_sound::Shared, residency::{AudioFileClip, Clip}};
 use kira::Frame;
 use me_asset::AudioLoadType;
-use std::sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU64, Ordering::{Acquire, Relaxed, Release}}};
+use std::sync::{Arc, Mutex, PoisonError, atomic::{AtomicBool, AtomicU64, Ordering::{Acquire, Relaxed, Release}}};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -39,8 +39,8 @@ impl Ring {
 
     fn reset(&self) -> u64 {
         let generation = (self.write.load(Relaxed) & !POSITION_MASK).wrapping_add(GENERATION_STEP);
-        self.read.store(generation, Release);
         self.write.store(generation, Release);
+        self.read.store(generation, Release);
         generation
     }
 
@@ -53,7 +53,12 @@ impl Ring {
     }
 
     fn available(&self) -> usize {
-        (self.write.load(Acquire) - self.read.load(Acquire)) as usize
+        let write = self.write.load(Acquire);
+        let read = self.read.load(Acquire);
+        if (write & !POSITION_MASK) != (read & !POSITION_MASK) || write < read {
+            return 0;
+        }
+        ((write - read) as usize).min(STREAM_RING_CAPACITY_FRAMES)
     }
 }
 
@@ -66,8 +71,8 @@ pub(crate) struct StreamReader {
 impl StreamReader {
     pub fn available(&self) -> usize {
         let write = self.ring.write.load(Acquire);
-        if write & !POSITION_MASK != self.generation { return 0; }
-        (write - self.next) as usize
+        if write & !POSITION_MASK != self.generation || write < self.next { return 0; }
+        ((write - self.next) as usize).min(STREAM_RING_CAPACITY_FRAMES)
     }
 
     pub fn peek(&self, offset: usize) -> Frame {
@@ -76,7 +81,8 @@ impl StreamReader {
 
     /// A retired sound can never update the current generation's consumer cursor.
     pub fn consume(&mut self, count: usize) -> bool {
-        let next = self.next + count as u64;
+        let next = self.next.saturating_add(count as u64);
+        if (next & !POSITION_MASK) != self.generation { return false; }
         if self.ring.read.compare_exchange(self.next, next, Release, Relaxed).is_err() { return false; }
         self.next = next;
         true
@@ -103,7 +109,7 @@ impl Producer {
     fn pump(&mut self, prewarm: bool, session_step: bool) {
         let stepping = session_step && self.shared.session_suspended.load(Acquire);
         if self.decoder.is_none() || (!prewarm && !stepping && self.shared.state() != PlaybackState::Playing)
-            || STREAM_RING_CAPACITY_FRAMES - self.ring.available() < STREAM_CHUNK_FRAMES { return; }
+            || STREAM_RING_CAPACITY_FRAMES.saturating_sub(self.ring.available()) < STREAM_CHUNK_FRAMES { return; }
         let window = if prewarm { STREAM_CHUNK_FRAMES.min(self.total as usize) } else { STREAM_CHUNK_FRAMES };
         let count = if self.loop_start.is_some() { window } else { window.min((self.end - self.cursor) as usize) };
         let mut filled = 0;
@@ -166,10 +172,10 @@ pub(crate) struct StreamLease {
 }
 
 impl StreamLease {
-    pub fn codec_bytes(&self) -> usize { self.slot.lock().unwrap().decoder.as_ref().map_or(0, Decoder::reserved_codec_bytes) }
-    pub fn error(&self) -> Option<AudioError> { self.slot.lock().unwrap().error.clone() }
-    pub fn pause_barrier(&self) { drop(self.slot.lock().unwrap()); }
-    pub fn buffered_frames(&self) -> usize { self.slot.lock().unwrap().ring.available() }
+    pub fn codec_bytes(&self) -> usize { self.slot.lock().unwrap_or_else(PoisonError::into_inner).decoder.as_ref().map_or(0, Decoder::reserved_codec_bytes) }
+    pub fn error(&self) -> Option<AudioError> { self.slot.lock().unwrap_or_else(PoisonError::into_inner).error.clone() }
+    pub fn pause_barrier(&self) { drop(self.slot.lock().unwrap_or_else(PoisonError::into_inner)); }
+    pub fn buffered_frames(&self) -> usize { self.slot.lock().unwrap_or_else(PoisonError::into_inner).ring.available() }
     pub fn reserved_bytes(&self) -> usize {
         if self.load_type == AudioLoadType::Streaming { STREAM_SLOT_BUDGET_BYTES } else { COMPRESSED_SLOT_BUDGET_BYTES }
     }
@@ -196,7 +202,7 @@ impl Default for StreamPool {
 impl StreamPool {
     pub fn open(&mut self, clip: &Clip, shared: Arc<Shared>, cursor: u64, region: Option<[u64; 2]>, reads: Arc<AtomicU64>, files: Arc<AtomicU64>) -> Result<(StreamLease, StreamReader), AudioError> {
         let Clip::File(file, bytes) = clip else { unreachable!() };
-        let index = self.slots.lock().unwrap().iter().position(Option::is_none).ok_or(AudioError::VoiceLimitExceeded { pool: "streaming", active: STREAM_VOICE_LIMIT, limit: STREAM_VOICE_LIMIT })?;
+        let index = self.slots.lock().unwrap_or_else(PoisonError::into_inner).iter().position(Option::is_none).ok_or(AudioError::VoiceLimitExceeded { pool: "streaming", active: STREAM_VOICE_LIMIT, limit: STREAM_VOICE_LIMIT })?;
         let bytes_read = Arc::new(AtomicU64::new(0));
         let decoder = Decoder::open(file, bytes.clone(), reads, files, bytes_read.clone(), self.read_trace.clone())?;
         self.insert(index, file, decoder, shared, cursor, region, bytes_read)
@@ -213,21 +219,21 @@ impl StreamPool {
         producer.pump(true, false);
         if let Some(error) = producer.error.take() { return Err(error); }
         let slot = Arc::new(Mutex::new(producer));
-        self.slots.lock().unwrap()[index] = Some(slot.clone());
+        self.slots.lock().unwrap_or_else(PoisonError::into_inner)[index] = Some(slot.clone());
         if let Some(worker) = &self.worker { worker.thread.thread().unpark(); }
         let lease = StreamLease { index, slot, load_type: file.header.load_type, bytes_read };
         Ok((lease, StreamReader { ring, generation, next: generation }))
     }
 
     pub fn close(&mut self, lease: StreamLease) {
-        self.slots.lock().unwrap()[lease.index] = None;
-        let mut producer = lease.slot.lock().unwrap();
+        self.slots.lock().unwrap_or_else(PoisonError::into_inner)[lease.index] = None;
+        let mut producer = lease.slot.lock().unwrap_or_else(PoisonError::into_inner);
         producer.decoder = None;
         producer.scratch = Box::new([]);
         producer.tiny_loop = None;
     }
 
-    pub fn active(&self) -> usize { self.slots.lock().unwrap().iter().flatten().count() }
+    pub fn active(&self) -> usize { self.slots.lock().unwrap_or_else(PoisonError::into_inner).iter().flatten().count() }
 
     pub fn ring_bytes(&self) -> usize { self.rings.iter().flatten().count() * RING_BYTES }
 
@@ -236,8 +242,8 @@ impl StreamPool {
     pub fn pump_for_session_step(&self) { self.pump_slots(true); }
 
     fn pump_slots(&self, session_step: bool) {
-        let slots = self.slots.lock().unwrap().clone();
-        for slot in slots.into_iter().flatten() { slot.lock().unwrap().pump(false, session_step); }
+        let slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        for slot in slots.into_iter().flatten() { slot.lock().unwrap_or_else(PoisonError::into_inner).pump(false, session_step); }
     }
 
     pub fn start_worker(&mut self) -> std::io::Result<()> {
@@ -247,8 +253,8 @@ impl StreamPool {
         let slots = self.slots.clone();
         let thread = thread::Builder::new().name("me-audio-stream".into()).spawn(move || {
             while !stop_thread.load(Acquire) {
-                let snapshot = slots.lock().unwrap().clone();
-                for slot in snapshot.into_iter().flatten() { slot.lock().unwrap().pump(false, false); }
+                let snapshot = slots.lock().unwrap_or_else(PoisonError::into_inner).clone();
+                for slot in snapshot.into_iter().flatten() { slot.lock().unwrap_or_else(PoisonError::into_inner).pump(false, false); }
                 thread::park_timeout(Duration::from_millis(2));
             }
         })?;
@@ -267,4 +273,48 @@ impl StreamPool {
 
 impl Drop for StreamPool {
     fn drop(&mut self) { self.stop_worker(); }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ring_reset_and_available_never_underflow_across_generations() {
+        let ring = Arc::new(Ring::new());
+        let old_reader = StreamReader { ring: ring.clone(), generation: 0, next: 0 };
+
+        // Simulate mismatched generations observed mid-reset in both directions.
+        ring.write.store(16, Release);
+        ring.read.store(GENERATION_STEP, Release);
+        assert_eq!(ring.available(), 0);
+        assert_eq!(STREAM_RING_CAPACITY_FRAMES - ring.available(), STREAM_RING_CAPACITY_FRAMES);
+
+        ring.write.store(GENERATION_STEP, Release);
+        ring.read.store(16, Release);
+        assert_eq!(ring.available(), 0);
+        assert_eq!(old_reader.available(), 0);
+
+        // Concurrent resets + pushes vs. available checks.
+        let stop = Arc::new(AtomicBool::new(false));
+        let reader_ring = ring.clone();
+        let reader_stop = stop.clone();
+        let reader = thread::spawn(move || {
+            while !reader_stop.load(Relaxed) {
+                let avail = reader_ring.available();
+                assert!(avail <= STREAM_RING_CAPACITY_FRAMES);
+                let _ = STREAM_RING_CAPACITY_FRAMES - avail;
+            }
+        });
+        let chunk = [Frame::ZERO; 16];
+        for _ in 0..5_000 {
+            let generation = ring.reset();
+            ring.push(&chunk);
+            let avail = ring.available();
+            assert!(avail <= STREAM_RING_CAPACITY_FRAMES);
+            assert_eq!(ring.write.load(Acquire) & !POSITION_MASK, generation);
+        }
+        stop.store(true, Relaxed);
+        reader.join().unwrap();
+    }
 }

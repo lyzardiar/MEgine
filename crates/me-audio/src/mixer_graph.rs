@@ -84,26 +84,67 @@ fn settings<B: Backend>(backend_settings: B::Settings, effect: LinearGainEffect)
 
 fn tracks<B: Backend>(
     manager: &mut AudioManager<B>, asset: &AudioMixerAsset, slots: &BTreeMap<MixerGroupId, usize>, gate: &Arc<RenderGate>, render: &Arc<Mutex<RenderMix>>, control: &Arc<RenderControl>, commands: &MixBatch,
-) -> (TrackHandle, BTreeMap<MixerGroupId, TrackHandle>) {
+) -> Result<(TrackHandle, BTreeMap<MixerGroupId, TrackHandle>), String> {
+    for group in &asset.groups {
+        let slot = *slots.get(&group.id).ok_or_else(|| format!("missing mixer group slot for {:?}", group.id))?;
+        if slot >= commands.len() {
+            return Err(format!("mixer group slot {slot} out of bounds for {:?}", group.id));
+        }
+        if group.sends.len() > me_project::audio_mixer::MAX_MIXER_SENDS_PER_GROUP {
+            return Err(format!("mixer group {:?} exceeds send limit", group.id));
+        }
+        if let Some(parent) = group.output && !slots.contains_key(&parent) {
+            return Err(format!("missing mixer parent slot for {parent:?}"));
+        }
+        let mut cursor = group.output;
+        let mut hops = 0usize;
+        while let Some(parent) = cursor {
+            if parent == group.id || hops >= asset.groups.len() {
+                return Err(format!("cycle detected in mixer group output chain at {:?}", group.id));
+            }
+            hops += 1;
+            let parent_slot = *slots.get(&parent).ok_or_else(|| format!("missing mixer parent slot for {parent:?}"))?;
+            cursor = asset.groups.get(parent_slot).and_then(|g| g.output);
+        }
+        for send in &group.sends {
+            if !slots.contains_key(&send.target) {
+                return Err(format!("missing mixer send target slot for {:?}", send.target));
+            }
+        }
+        if let Some(duck) = group.processing.ducking && !slots.contains_key(&duck.source) {
+            return Err(format!("missing mixer ducking source slot for {:?}", duck.source));
+        }
+    }
     let mut tracks = BTreeMap::<_, TrackHandle>::new();
     let (ordered, send_delays) = crate::mixer_sends::build_track_order(asset, slots);
     for id in ordered.into_iter().filter(|id| *id != MixerGroupId::MASTER) {
-        let slot = slots[&id];
-        let Some(parent) = asset.groups[slot].output else { continue; };
-        let children = asset.groups.iter().filter(|group| group.output == Some(id)).count();
-        let low_pass = asset.groups[slot].low_pass.map(|target| (target, commands[slot].low_pass.map_or(0, |(serial, _)| serial)));
-        let reverb = asset.groups[slot].reverb.map(|target| (target, commands[slot].reverb.map_or(0, |(serial, _)| serial)));
-        let echo = asset.groups[slot].echo.map(|target| (target, commands[slot].echo.map_or(0, |(serial, _)| serial)));
-        let compressor = asset.groups[slot].compressor.map(|target| (target, commands[slot].compressor.map_or(0, |(serial, _)| serial)));
-        let sends = asset.groups[slot].sends.iter().enumerate().map(|(idx, send)| {
-            (slots[&send.target], send.pre_fader, send_delays[slot][idx], send.level)
-        }).collect();
+        let slot = *slots.get(&id).ok_or_else(|| format!("missing mixer group slot for {id:?}"))?;
+        let group = asset.groups.get(slot).ok_or_else(|| format!("missing mixer group at slot {slot}"))?;
+        let Some(parent) = group.output else { continue; };
+        let cmd = commands.get(slot).ok_or_else(|| format!("mixer command slot {slot} out of bounds"))?;
+        let children = asset.groups.iter().filter(|g| g.output == Some(id)).count();
+        let low_pass = group.low_pass.map(|target| (target, cmd.low_pass.map_or(0, |(serial, _)| serial)));
+        let reverb = group.reverb.map(|target| (target, cmd.reverb.map_or(0, |(serial, _)| serial)));
+        let echo = group.echo.map(|target| (target, cmd.echo.map_or(0, |(serial, _)| serial)));
+        let compressor = group.compressor.map(|target| (target, cmd.compressor.map_or(0, |(serial, _)| serial)));
+        let mut sends = Vec::with_capacity(group.sends.len());
+        for (idx, send) in group.sends.iter().enumerate() {
+            let target_slot = *slots.get(&send.target)
+                .ok_or_else(|| format!("missing mixer send target slot for {:?}", send.target))?;
+            let delay = send_delays.get(slot).and_then(|row| row.get(idx)).copied().unwrap_or(0);
+            sends.push((target_slot, send.pre_fader, delay, send.level));
+        }
+        let duck_source = match group.processing.ducking {
+            Some(duck) => Some(*slots.get(&duck.source)
+                .ok_or_else(|| format!("missing mixer ducking source slot for {:?}", duck.source))?),
+            None => None,
+        };
         let builder = TrackBuilder::new().sound_capacity(128).sub_track_capacity(children)
             .with_effect(LinearGainEffect {
                 gate: gate.clone(), render: render.clone(), control: control.clone(), index: Some(slot), scene_gate: parent == MixerGroupId::MASTER,
-                reader: None, low_pass, reverb, compressor, echo, processing: asset.groups[slot].processing,
-                insert_order: asset.groups[slot].ordered_inserts(),
-                duck_source: asset.groups[slot].processing.ducking.map(|duck| slots[&duck.source]),
+                reader: None, low_pass, reverb, compressor, echo, processing: group.processing,
+                insert_order: group.ordered_inserts(),
+                duck_source,
                 sends,
             });
         let track = if parent == MixerGroupId::MASTER {
@@ -113,19 +154,20 @@ fn tracks<B: Backend>(
         } else {
             continue;
         };
-        tracks.insert(id, track.expect("validated mixer track capacity"));
+        tracks.insert(id, track.map_err(|e| format!("failed to add mixer track for {id:?}: {e}"))?);
     }
     // Master-direct scene voices sum after the built-in buses, as in the
     // legacy mixer. The main track also receives previews, outside the scene gate.
     let scene = manager.add_sub_track(TrackBuilder::new().sound_capacity(128).sub_track_capacity(0)
         .with_effect(LinearGainEffect { gate: gate.clone(), render: render.clone(), control: control.clone(), index: None, scene_gate: true, reader: None, low_pass: None, reverb: None, compressor: None, echo: None, processing: Default::default(), insert_order: Vec::new(), duck_source: None, sends: Vec::new() }))
-        .expect("Master direct scene track capacity");
-    (scene, tracks)
+        .map_err(|e| format!("failed to add master scene track: {e}"))?;
+    Ok((scene, tracks))
 }
 
 impl Mixer {
     pub fn new(status: AudioDeviceStatus, asset: AudioMixerAsset, editor_mute: bool, resume: Option<&Self>) -> Result<Self, String> {
         let slots: BTreeMap<_, _> = asset.groups.iter().enumerate().map(|(index, group)| (group.id, index)).collect();
+        let master_slot = *slots.get(&MixerGroupId::MASTER).ok_or_else(|| "missing Master mixer group".to_string())?;
         let snapshot = resume.map_or_else(|| asset.snapshots.iter().position(|snapshot| snapshot.id == asset.default_snapshot).unwrap_or(0), |old| old.snapshot);
         let states = snapshot_states(&asset, snapshot);
         let render_gate = Arc::new(RenderGate::default());
@@ -133,15 +175,15 @@ impl Mixer {
         let control = resume.map_or_else(|| RenderControl::new(&states, editor_mute), |old| old.control.clone());
         let (writer, reader) = command_writer_and_reader();
         let commands = resume.map_or([GroupCommand::default(); MAX_MIXER_GROUPS], |old| old.commands);
-        let effect = LinearGainEffect { gate: render_gate.clone(), render: render.clone(), control: control.clone(), index: Some(slots[&MixerGroupId::MASTER]), scene_gate: false, reader: Some(reader), low_pass: None, reverb: None, compressor: None, echo: None, processing: Default::default(), insert_order: Vec::new(), duck_source: None, sends: Vec::new() };
+        let effect = LinearGainEffect { gate: render_gate.clone(), render: render.clone(), control: control.clone(), index: Some(master_slot), scene_gate: false, reader: Some(reader), low_pass: None, reverb: None, compressor: None, echo: None, processing: Default::default(), insert_order: Vec::new(), duck_source: None, sends: Vec::new() };
         let (scene, tracks, output) = if status == AudioDeviceStatus::Hardware {
             let mut manager = Box::new(AudioManager::<CpalBackend>::new(settings(Default::default(), effect)).map_err(|e| e.to_string())?);
-            let (scene, tracks) = tracks(&mut manager, &asset, &slots, &render_gate, &render, &control, &commands);
+            let (scene, tracks) = tracks(&mut manager, &asset, &slots, &render_gate, &render, &control, &commands)?;
             (scene, tracks, Output::Hardware(manager))
         } else {
             let Ok(manager) = AudioManager::<HeadlessAudioBackend>::new(settings((), effect));
             let mut manager = Box::new(manager);
-            let (scene, tracks) = tracks(&mut manager, &asset, &slots, &render_gate, &render, &control, &commands);
+            let (scene, tracks) = tracks(&mut manager, &asset, &slots, &render_gate, &render, &control, &commands)?;
             (scene, tracks, Output::Headless(manager))
         };
         Ok(Self {

@@ -8,7 +8,7 @@ use me_base::{
     TypeMeta, TypeUuid, Vec3,
 };
 use me_jobs::par_chunks_mut;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 mod display;
 pub use display::{RuntimeDisplayBody2D, RuntimeDisplayTransforms};
@@ -193,8 +193,9 @@ struct BucketEntry {
 struct RebuildScratch {
     raw: Vec<(Entity, LocalTransform, Option<Entity>)>,
     parent_map: HashMap<Entity, Option<Entity>>,
-    depth_cache: HashMap<Entity, u16>,
+    depth_cache: HashMap<Entity, u32>,
     chain: Vec<Entity>,
+    visiting: HashSet<Entity>,
     by_depth: Vec<Vec<(Entity, LocalTransform, Option<Entity>)>>,
 }
 
@@ -341,6 +342,7 @@ fn rebuild_hierarchy_buckets(
     scratch.parent_map.clear();
     scratch.depth_cache.clear();
     scratch.chain.clear();
+    scratch.visiting.clear();
     for level_nodes in &mut scratch.by_depth {
         level_nodes.clear();
     }
@@ -359,12 +361,15 @@ fn rebuild_hierarchy_buckets(
         buckets.entity_index_to_slot.resize(max_index + 1, u32::MAX);
     }
 
+    let mut warned_cycle = false;
     for &(e, local, parent) in &scratch.raw {
         let depth = compute_depth(
             e,
             &scratch.parent_map,
             &mut scratch.depth_cache,
             &mut scratch.chain,
+            &mut scratch.visiting,
+            &mut warned_cycle,
         );
         let d = depth as usize;
         if scratch.by_depth.len() <= d {
@@ -405,48 +410,60 @@ fn rebuild_hierarchy_buckets(
     scratch.parent_map.clear();
     scratch.depth_cache.clear();
     scratch.chain.clear();
+    scratch.visiting.clear();
     buckets.scratch = scratch;
 }
 
 fn compute_depth(
     entity: Entity,
     parent_map: &HashMap<Entity, Option<Entity>>,
-    cache: &mut HashMap<Entity, u16>,
+    cache: &mut HashMap<Entity, u32>,
     chain: &mut Vec<Entity>,
-) -> u16 {
+    visiting: &mut HashSet<Entity>,
+    warned_cycle: &mut bool,
+) -> u32 {
     if let Some(&d) = cache.get(&entity) {
         return d;
     }
     chain.clear();
+    visiting.clear();
     let mut cur = entity;
-    let mut start_depth = 0u16;
-    const MAX_DEPTH: usize = 128;
-
-    while chain.len() < MAX_DEPTH {
+    let start_depth = loop {
         if let Some(&cached) = cache.get(&cur) {
             // `cur` is already cached and NOT pushed to `chain`, so the deepest item in `chain`
             // is a direct child of `cur` and starts at `cached + 1`.
-            start_depth = cached.saturating_add(1);
-            break;
+            break cached.saturating_add(1);
         }
         chain.push(cur);
+        visiting.insert(cur);
         match parent_map.get(&cur).copied().flatten() {
-            Some(parent) if parent != cur && parent_map.contains_key(&parent) => {
+            Some(parent) if parent == cur || visiting.contains(&parent) => {
+                if !*warned_cycle {
+                    *warned_cycle = true;
+                    tracing::warn!(
+                        entity = ?cur,
+                        parent = ?parent,
+                        "cycle detected in transform hierarchy; breaking cycle at depth 0"
+                    );
+                }
+                break 0;
+            }
+            Some(parent) if parent_map.contains_key(&parent) => {
                 cur = parent;
             }
             _ => {
-                start_depth = 0;
-                break;
+                break 0;
             }
         }
-    }
+    };
 
+    visiting.clear();
     let mut d = start_depth;
     for node in chain.drain(..).rev() {
         cache.insert(node, d);
         d = d.saturating_add(1);
     }
-    cache[&entity]
+    cache.get(&entity).copied().unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -504,5 +521,97 @@ mod tests {
         schedule.run(&mut world);
         let child_world2 = world.get::<WorldTransform>(child).unwrap().translation();
         assert!((child_world2 - Vec3::new(20.0, 6.0, 0.0)).length() < 1e-4);
+    }
+
+    #[test]
+    fn cycles_break_cleanly_without_corrupting_unrelated_entities() {
+        use bevy_ecs::system::RunSystemOnce;
+
+        let mut world = World::new();
+        world.insert_resource(HierarchyBuckets::default());
+
+        // 2-node cycle: a <-> b
+        let a = world
+            .spawn((LocalTransform::from_translation(Vec3::X), WorldTransform::IDENTITY))
+            .id();
+        let b = world
+            .spawn((
+                LocalTransform::from_translation(Vec3::Y),
+                WorldTransform::IDENTITY,
+                ParentEntity(a),
+            ))
+            .id();
+        world.entity_mut(a).insert(ParentEntity(b));
+
+        // 3-node cycle: c -> d -> e -> c
+        let c = world
+            .spawn((LocalTransform::from_translation(Vec3::Z), WorldTransform::IDENTITY))
+            .id();
+        let d = world
+            .spawn((
+                LocalTransform::from_translation(Vec3::X),
+                WorldTransform::IDENTITY,
+                ParentEntity(c),
+            ))
+            .id();
+        let e = world
+            .spawn((
+                LocalTransform::from_translation(Vec3::Y),
+                WorldTransform::IDENTITY,
+                ParentEntity(d),
+            ))
+            .id();
+        world.entity_mut(c).insert(ParentEntity(e));
+
+        // Unrelated valid hierarchy
+        let root = world
+            .spawn((
+                LocalTransform::from_translation(Vec3::new(10.0, 0.0, 0.0)),
+                WorldTransform::IDENTITY,
+            ))
+            .id();
+        let child = world
+            .spawn((
+                LocalTransform::from_translation(Vec3::new(0.0, 5.0, 0.0)),
+                WorldTransform::IDENTITY,
+                ParentEntity(root),
+            ))
+            .id();
+
+        world.run_system_once(propagate_transforms_system).unwrap();
+
+        for entity in [a, b, c, d, e] {
+            let t = world.get::<WorldTransform>(entity).unwrap().translation();
+            assert!(t.is_finite());
+        }
+        let child_world = world.get::<WorldTransform>(child).unwrap().translation();
+        assert!((child_world - Vec3::new(10.0, 5.0, 0.0)).length() < 1e-4);
+    }
+
+    #[test]
+    fn deep_hierarchy_beyond_128_propagates_to_leaf() {
+        use bevy_ecs::system::RunSystemOnce;
+
+        let mut world = World::new();
+        world.insert_resource(HierarchyBuckets::default());
+
+        let mut last = world
+            .spawn((LocalTransform::IDENTITY, WorldTransform::IDENTITY))
+            .id();
+        for _ in 0..160 {
+            last = world
+                .spawn((
+                    LocalTransform::from_translation(Vec3::X),
+                    WorldTransform::IDENTITY,
+                    ParentEntity(last),
+                ))
+                .id();
+        }
+
+        world.run_system_once(propagate_transforms_system).unwrap();
+
+        assert_eq!(world.resource::<HierarchyBuckets>().levels.len(), 161);
+        let leaf_world = world.get::<WorldTransform>(last).unwrap().translation();
+        assert!((leaf_world - 160.0 * Vec3::X).length() < 1e-4);
     }
 }

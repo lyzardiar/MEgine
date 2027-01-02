@@ -509,6 +509,12 @@ fn extract_meshes(out: &mut ExtractedScene, mut authority: Option<&mut Extracted
     for (entity, mr, wt, stable_id, is_static, sway, instanced, advanced_pbr, property_block) in &meshes.renderers {
         push_mesh_draw(out, &mut authority, hierarchy, display, entity, mr, wt, stable_id, is_static, sway, instanced, advanced_pbr, property_block);
     }
+    // Keep draw submission order deterministic across ECS archetype recycles so
+    // forward rendering, transparent blending, palette budgets, and picking agree.
+    out.draws.sort_by_key(|draw| draw.entity.index_u32());
+    if let Some(scene) = authority.as_mut() {
+        scene.draws.sort_by_key(|draw| draw.entity.index_u32());
+    }
     // LOD ownership only depends on hierarchy and renderer membership, so both views use the same palette ranges.
     #[cfg(feature = "anim")]
     if let Some(scene) = authority { scene.skin_matrices.clone_from(&out.skin_matrices); }

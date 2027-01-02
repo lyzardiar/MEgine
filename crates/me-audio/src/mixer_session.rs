@@ -46,7 +46,8 @@ impl AudioEngine {
             Err(error) => {
                 tracing::warn!(%error, "audio device unavailable while applying mixer graph; using headless output");
                 self.totals.device_fallback_count += 1;
-                Mixer::new(AudioDeviceStatus::NoDevice, asset, self.editor_mute, None).unwrap()
+                Mixer::new(AudioDeviceStatus::NoDevice, asset, self.editor_mute, None)
+                    .map_err(AudioError::InvalidMixer)?
             }
         };
         mixer.solo = self.mixer.solo.iter().copied().filter(|id| mixer.slot(*id).is_some()).collect();

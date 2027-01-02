@@ -40,8 +40,8 @@ fn overdraw_accumulates_opaque_and_transparent_fragments_before_depth_testing() 
     draw.mesh_id = renderer.upload_mesh(&quad()).expect("resident mesh");
     draw.tex_extra[3] = 1.0;
     let left = me_render::ExtractedMeshDraw { model: Mat4::from_translation(Vec3::new(-0.4, 0.0, 0.4)), ..draw.clone() };
-    let right = me_render::ExtractedMeshDraw { model: Mat4::from_translation(Vec3::new(0.4, 0.0, -0.3)), ..draw };
-    scene.draws = vec![left, right];
+    let right = me_render::ExtractedMeshDraw { model: Mat4::from_translation(Vec3::new(0.4, 0.0, -0.3)), ..draw.clone() };
+    scene.draws = vec![left.clone(), right.clone()];
     let capture = |renderer: &mut SceneRenderer, scene: &ExtractedScene| {
         let target = FrameTarget { color: &output.view, depth: None, size: SIZE, format: output.format };
         renderer.render_urp_with_debug(scene, target, None);
@@ -59,12 +59,12 @@ fn overdraw_accumulates_opaque_and_transparent_fragments_before_depth_testing() 
     scene.draws.swap(0, 1);
 
     // Two transparent surfaces behind the left opaque plane each contribute once.
-    let mut transparent = right;
+    let mut transparent = right.clone();
     transparent.render_flags[3] = 1.0;
     transparent.base_color[3] = 0.4;
-    scene.draws[1] = transparent;
+    scene.draws[1] = transparent.clone();
     transparent.model = Mat4::from_translation(Vec3::new(0.4, 0.0, -0.5));
-    scene.draws.push(transparent);
+    scene.draws.push(transparent.clone());
     let mut cutout = draw;
     cutout.tex_extra[2] = 0.5;
     cutout.base_color[3] = 0.0;

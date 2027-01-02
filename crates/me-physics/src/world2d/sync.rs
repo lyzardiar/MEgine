@@ -29,6 +29,7 @@ impl PhysicsWorld2D {
         }
         if let Some(binding) = self.entity_to_body.remove(&entity) {
             self.body_to_entity.remove(&binding.handle);
+            self.script_forces.remove(&binding.handle);
             self.rigid_body_set.remove(binding.handle, &mut self.island_manager, &mut self.collider_set, &mut self.impulse_joint_set,
                 &mut self.multibody_joint_set, &mut self.soft_body_set, true);
         }

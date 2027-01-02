@@ -36,12 +36,33 @@ impl AudioEngine {
 
     pub fn simulate_device_loss(&mut self) { self.device_loss = true; }
 
+    fn build_headless_fallback(&self, status: AudioDeviceStatus) -> Option<Mixer> {
+        match Mixer::new(status, self.mixer.asset.clone(), self.editor_mute, Some(&self.mixer)) {
+            Ok(mixer) => Some(mixer),
+            Err(reason) => {
+                tracing::error!(%reason, ?status, "Failed to rebuild headless mixer with active asset; falling back to built-in default");
+                match Mixer::new(status, me_project::audio_mixer::AudioMixerAsset::builtin_default(), self.editor_mute, None) {
+                    Ok(mixer) => {
+                        mixer.set_paused(self.session_paused && !self.session_stepping);
+                        Some(mixer)
+                    }
+                    Err(fallback_error) => {
+                        tracing::error!(%fallback_error, ?status, "Failed to build fallback default headless mixer; keeping current mixer");
+                        None
+                    }
+                }
+            }
+        }
+    }
+
     pub fn poll_audio_device(&mut self) -> bool {
         let error = self.mixer.poll_error();
         let simulated = std::mem::take(&mut self.device_loss);
         if (error.is_none() && !simulated) || self.device_status() == AudioDeviceStatus::DeviceLost { return false; }
         tracing::warn!(?error, "Audio output device lost; switched to 48 kHz headless audio at current playback cursors");
-        let mixer = Mixer::new(AudioDeviceStatus::DeviceLost, self.mixer.asset.clone(), self.editor_mute, Some(&self.mixer)).unwrap();
+        let Some(mixer) = self.build_headless_fallback(AudioDeviceStatus::DeviceLost) else {
+            return false;
+        };
         self.switch_mixer(mixer);
         self.totals.device_fallback_count += 1;
         true
@@ -64,9 +85,10 @@ impl AudioEngine {
     pub(crate) fn start_audio_worker_if_needed(&mut self) -> Result<(), AudioError> {
         #[cfg(not(target_arch = "wasm32"))]
         if !self.is_headless() && let Err(error) = self.streams.start_worker() {
-            let mixer = Mixer::new(AudioDeviceStatus::NoDevice, self.mixer.asset.clone(), self.editor_mute, Some(&self.mixer)).unwrap();
-            self.switch_mixer(mixer);
-            self.totals.device_fallback_count += 1;
+            if let Some(mixer) = self.build_headless_fallback(AudioDeviceStatus::NoDevice) {
+                self.switch_mixer(mixer);
+                self.totals.device_fallback_count += 1;
+            }
             return Err(AudioError::PlayFailed(error.to_string()));
         }
         Ok(())

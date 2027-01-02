@@ -43,7 +43,8 @@ fn ordered_quad_directional_normal_tangent_basis_and_neutral_bytes() {
     let mut lights = LightMap2DRenderer::new(&gpu);
     let point = LightMap2DDirectionalPoint {
         light: LightMap2DPoint { center: [0.75, -0.1], inner_radius: 2.0, outer_radius: 2.0, linear_rgb: [0.75; 3],
-            falloff_exponent: 1.0, shadow_strength: 0.0, shadow: LightMap2DShadow::None },
+            falloff_exponent: 1.0, shadow_strength: 0.0, shadow_softness: 0.0, shadow: LightMap2DShadow::None,
+            spot_dir_cos: [1.0, 0.0, -2.0, -2.0] },
         height: 0.35,
     };
     let slices = [LightMap2DDirectionalSlice { global_linear_rgb: [0.1; 3], points: &[point] }];
