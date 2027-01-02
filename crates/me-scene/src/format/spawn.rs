@@ -47,7 +47,7 @@ pub(crate) fn spawn_records(
 pub(crate) fn spawn_prepared_records(
     world: &mut World,
     records: &[EntityRecord],
-    schema_version: u32,
+    _schema_version: u32,
     root_offset: Option<Vec3>,
     external_targets: Option<&HashMap<u64, Entity>>,
     external_binding_ids: Option<&HashMap<u64, u64>>,
@@ -55,18 +55,10 @@ pub(crate) fn spawn_prepared_records(
     tilemaps: Vec<Option<Tilemap>>,
 ) -> HashMap<u64, Entity> {
     let mut id_map = HashMap::with_capacity(records.len());
-    let mut legacy_siblings: HashMap<Option<u64>, u32> = HashMap::new();
     let restoring_scene = root_offset.is_none() && external_binding_ids.is_none();
     let restoring_snapshot = restoring_scene && records.iter().any(|rec| rec.snapshot_record_id.is_some());
     for (ordinal, (rec, tilemap)) in records.iter().zip(tilemaps).enumerate() {
-        let sibling_index = if schema_version == 2 {
-            let next = legacy_siblings.entry(rec.parent_id).or_default();
-            let index = *next;
-            *next = index.saturating_add(1);
-            index
-        } else {
-            rec.sibling_index
-        };
+        let sibling_index = rec.sibling_index;
         // Clipboard Tilemap layers must retain their authored local TRS under a Grid, even in a mixed selection.
         let offset = root_offset.filter(|_| rec.parent_id.is_none() && (external_binding_ids.is_none() || rec.tilemap.is_none()));
         let record_id = if let Some(ids) = document_ids {

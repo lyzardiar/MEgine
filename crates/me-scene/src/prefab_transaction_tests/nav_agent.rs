@@ -281,7 +281,7 @@ fn prefab_nav_agent_nan_payload_survives_repair_revert_and_history() {
 
 #[test]
 fn prefab_navmesh_obstacle_preserves_sparse_variant_and_instance_overrides() {
-    use crate::{NavMeshObstacle3D, prefab_variant::{PrefabVariantDocument, PrefabVariantOp}};
+    use crate::{NavMeshObstacle3D, prefab_variant::{PREFAB_VARIANT_SCHEMA_VERSION, PrefabVariantDocument, PrefabVariantError, PrefabVariantOp}};
     let original = NavMeshObstacle3D::default();
     let mut root = record(10, "Obstacle", "");
     root.navmesh_obstacle_3d = Some(original);
@@ -289,18 +289,19 @@ fn prefab_navmesh_obstacle_preserves_sparse_variant_and_instance_overrides() {
     let source = crate::PrefabSourceRef { guid: None, path: "assets/Door.prefab.ron".into() };
     let key = "navmesh_obstacle_3d.size".parse().unwrap();
     let custom = NavMeshObstacle3D { size: [0.5, 2.0, 3.0], ..original };
-    let mut variant = PrefabVariantDocument { schema_version: 99, name: "Wide door".into(), base: source.clone(), patches: vec![] };
+    let legacy = PrefabVariantDocument { schema_version: 99, name: "Wide door".into(), base: source.clone(), patches: vec![] };
+    assert!(matches!(legacy.to_ron(), Err(PrefabVariantError::UnsupportedVersion(99))));
+    let mut variant = PrefabVariantDocument { schema_version: PREFAB_VARIANT_SCHEMA_VERSION, name: "Wide door".into(), base: source.clone(), patches: vec![] };
     let value = PrefabFieldValue::new(&custom.size).unwrap();
     variant.set_patch(10, &key, Some(PrefabVariantOp::set(&value).unwrap())).unwrap();
     let saved = variant.to_ron_for_save().unwrap();
     let loaded = PrefabVariantDocument::from_ron(&saved).unwrap();
-    // Size was already supported by v100. Only the new carving fields require v102.
-    assert_eq!(loaded.schema_version, 100);
+    assert_eq!(loaded.schema_version, PREFAB_VARIANT_SCHEMA_VERSION);
     let carve = "navmesh_obstacle_3d.carve".parse().unwrap();
     let value = PrefabFieldValue::new(&true).unwrap();
     variant.set_patch(10, &carve, Some(PrefabVariantOp::set(&value).unwrap())).unwrap();
     let carved = PrefabVariantDocument::from_ron(&variant.to_ron_for_save().unwrap()).unwrap();
-    assert_eq!(carved.schema_version, 102);
+    assert_eq!(carved.schema_version, PREFAB_VARIANT_SCHEMA_VERSION);
     assert_eq!(carved.materialize(&prefab).unwrap().template.entities[0].navmesh_obstacle_3d, Some(NavMeshObstacle3D { carve: true, ..custom }));
     let changed_center = [1.0, 2.0, 3.0];
     prefab.entities[0].navmesh_obstacle_3d = Some(NavMeshObstacle3D { center: changed_center, ..original });

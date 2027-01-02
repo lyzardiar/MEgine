@@ -7,9 +7,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 pub const PREFAB_VARIANT_SCHEMA_VERSION: u32 = SCENE_SCHEMA_VERSION;
-const DIRECTIONAL_SHADOW_SCHEMA_VERSION: u32 = 96;
-#[cfg(feature = "ron-format")]
-const NAV_OBSTACLE_SCHEMA_VERSION: u32 = 100;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -87,7 +84,7 @@ impl PrefabVariantDocument {
         let mut document: Self = ron::from_str(text).or_else(|error| {
             #[derive(Deserialize)]
             struct Version { schema_version: u32 }
-            if let Ok(version) = ron::from_str::<Version>(text) && version.schema_version > PREFAB_VARIANT_SCHEMA_VERSION {
+            if let Ok(version) = ron::from_str::<Version>(text) && version.schema_version != PREFAB_VARIANT_SCHEMA_VERSION {
                 return Err(PrefabVariantError::UnsupportedVersion(version.schema_version));
             }
             Err(PrefabVariantError::Parse(error))
@@ -108,50 +105,6 @@ impl PrefabVariantDocument {
     #[cfg(feature = "ron-format")]
     pub(crate) fn to_ron_for_save(&mut self) -> Result<String, PrefabVariantError> {
         self.sort_and_validate()?;
-        if self.schema_version < DIRECTIONAL_SHADOW_SCHEMA_VERSION
-            && self.patches.iter().flat_map(|patch| &patch.fields).any(has_directional_shadow_override) {
-            self.schema_version = DIRECTIONAL_SHADOW_SCHEMA_VERSION;
-        }
-        if self.schema_version < NAV_OBSTACLE_SCHEMA_VERSION
-            && self.patches.iter().flat_map(|patch| &patch.fields).any(|field| field.key == "navmesh_obstacle_3d" || field.key.starts_with("navmesh_obstacle_3d.")) {
-            self.schema_version = NAV_OBSTACLE_SCHEMA_VERSION;
-        }
-        if self.schema_version < 102 && self.patches.iter().flat_map(|patch| &patch.fields).any(|field| {
-            matches!(field.key.as_str(), "navmesh_obstacle_3d" | "navmesh_obstacle_3d.carve" | "navmesh_obstacle_3d.shape" |
-                "particle_system_3d" | "particle_system_3d.simulation_backend" | "ragdoll_3d" | "decal_projector")
-                || field.key.starts_with("ragdoll_3d.") || field.key.starts_with("decal_projector.")
-        }) {
-            self.schema_version = 102;
-        }
-        if self.schema_version < 103 && self.patches.iter().flat_map(|patch| &patch.fields).any(|field| {
-            matches!(field.key.split('.').next(), Some("physics_combine_3d" | "render_target_layers_3d" | "ui_safe_area" | "ui_tooltip"))
-        }) {
-            self.schema_version = 103;
-        }
-        if self.schema_version < 104 && self.patches.iter().flat_map(|patch| &patch.fields).any(has_v104_animation_override) {
-            self.schema_version = 104;
-        }
-        if self.schema_version < 105 && self.patches.iter().flat_map(|patch| &patch.fields).any(|field| {
-            matches!(field.key.split('.').next(), Some("post_process_volume_3d"))
-                || matches!(field.key.as_str(), "nav_agent_3d.agent_type_id" | "navmesh_surface_3d.agent_type_id" | "lod_group.fade_mode")
-        }) {
-            self.schema_version = 105;
-        }
-        if self.schema_version < 106 && self.patches.iter().flat_map(|patch| &patch.fields).any(|field| {
-            matches!(
-                field.key.split('.').next(),
-                Some("distance_joint_2d" | "spring_joint_2d" | "prismatic_joint_2d" | "distance_joint_3d" | "spring_joint_3d" | "prismatic_joint_3d")
-            )
-        }) {
-            self.schema_version = 106;
-        }
-        if self.schema_version < 107 && self.patches.iter().flat_map(|patch| &patch.fields).any(|field| {
-            matches!(field.key.split('.').next(), Some("configurable_joint_3d"))
-                || matches!(field.key.as_str(), "rig_3d.constraints" | "rig_3d.foot_ik" | "animator_controller.sub_state_machine_3d")
-                || has_v107_override(field)
-        }) {
-            self.schema_version = 107;
-        }
         Ok(ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default())?)
     }
 
@@ -225,8 +178,9 @@ impl PrefabVariantDocument {
     }
 
     fn sort_and_validate(&mut self) -> Result<(), PrefabVariantError> {
-        if self.schema_version > PREFAB_VARIANT_SCHEMA_VERSION { return Err(PrefabVariantError::UnsupportedVersion(self.schema_version)); }
-        if self.schema_version < 2 { return Err(invalid(format!("invalid Prefab variant schema version {}", self.schema_version))); }
+        if self.schema_version != PREFAB_VARIANT_SCHEMA_VERSION {
+            return Err(PrefabVariantError::UnsupportedVersion(self.schema_version));
+        }
         me_base::sort::sort_unstable_by_key(&mut self.patches, |patch| patch.source_entity_id);
         if self.patches.windows(2).any(|pair| pair[0].source_entity_id == pair[1].source_entity_id) {
             return Err(invalid("duplicate Prefab variant member patch"));
@@ -249,42 +203,6 @@ impl PrefabVariantDocument {
         }
         Ok(())
     }
-}
-
-#[cfg(feature = "ron-format")]
-fn has_v104_animation_override(field: &PrefabVariantField) -> bool {
-    let PrefabVariantOp::Set(raw) = &field.op else { return false; };
-    let has_tree = |states: &[me_anim::AnimatorStateNode]| states.iter().any(|state| state.blend_tree_2d_cartesian.is_some());
-    match field.key.as_str() {
-        "timeline_player.key_curves" => true,
-        "timeline_player" => ron::from_str::<crate::format::SerializedTimelinePlayer>(raw.get_ron()).is_ok_and(|player| !player.key_curves.is_empty()),
-        "animator_controller.states" => ron::from_str::<Vec<me_anim::AnimatorStateNode>>(raw.get_ron()).is_ok_and(|states| has_tree(&states)),
-        "animator_controller" => ron::from_str::<crate::format::SerializedAnimatorController>(raw.get_ron()).is_ok_and(|graph| has_tree(&graph.states)),
-        _ => false,
-    }
-}
-
-#[cfg(feature = "ron-format")]
-fn has_v107_override(field: &PrefabVariantField) -> bool {
-    let PrefabVariantOp::Set(raw) = &field.op else { return false; };
-    match field.key.as_str() {
-        "rig_3d" => ron::from_str::<crate::SerializedRig3D>(raw.get_ron())
-            .is_ok_and(|rig| !rig.constraints.is_empty() || rig.foot_ik.is_some()),
-        "animator_controller" => ron::from_str::<crate::format::SerializedAnimatorController>(raw.get_ron())
-            .is_ok_and(|graph| graph.sub_state_machine_3d.is_some() || graph.layers_3d.iter().any(|l| l.sub_state_machine_3d.is_some())),
-        "animator_controller.layers_3d" => ron::from_str::<Vec<me_anim::AnimatorLayer3D>>(raw.get_ron())
-            .is_ok_and(|layers| layers.iter().any(|l| l.sub_state_machine_3d.is_some())),
-        _ => false,
-    }
-}
-
-#[cfg(feature = "ron-format")]
-fn has_directional_shadow_override(field: &PrefabVariantField) -> bool {
-    let PrefabVariantOp::Set(raw) = &field.op else { return false; };
-    field.key.starts_with("dir_light.shadow_") || field.key == "dir_light"
-        && ron::from_str::<me_render::DirectionalLight>(raw.get_ron()).is_ok_and(|light| {
-            light.shadow_strength.is_some() || light.shadow_distance.is_some() || light.shadow_bias.is_some() || light.shadow_normal_bias.is_some()
-        })
 }
 
 fn parse_key(field: &PrefabVariantField) -> Result<PrefabFieldId, PrefabVariantError> {

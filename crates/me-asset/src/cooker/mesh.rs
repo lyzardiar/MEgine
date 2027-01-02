@@ -52,13 +52,14 @@ pub fn cook_gltf_mesh(
     key: CookKey,
     gltf_path: &Path,
 ) -> Result<CookedMesh, AssetError> {
-    if cache.contains(key) {
-        return load_cooked_mesh(&cache.path_for(key));
+    let target = cache.path_for(key);
+    if target.is_file() {
+        return load_cooked_mesh(&target);
     }
 
     let cooked = cook_gltf_mesh_uncached(gltf_path)?;
     let (hdr_bytes, payload) = encode_parts(&cooked)?;
-    cache.write_mcook(key, &hdr_bytes, &payload)?;
+    cache.write_mcook_at(&target, &hdr_bytes, &payload)?;
 
     Ok(cooked)
 }
@@ -320,8 +321,9 @@ pub fn cook_gltf_mesh_with_compression(
     compression: MeshCompression,
 ) -> Result<CookedMesh, AssetError> {
     let cache = CookCache::new(cache_dir, u64::MAX)?;
-    if cache.contains(*key) {
-        return load_cooked_mesh(&cache.path_for(*key));
+    let target = cache.path_for(*key);
+    if target.is_file() {
+        return load_cooked_mesh(&target);
     }
     let cooked = cook_gltf_slice_uncached(raw_bytes)?;
     let (hdr_bytes, payload) = match compression {
@@ -331,7 +333,7 @@ pub fn cook_gltf_mesh_with_compression(
         }
         level => mesh_compress::encode_quantized_parts(&cooked, level)?,
     };
-    cache.write_mcook(*key, &hdr_bytes, &payload)?;
+    cache.write_mcook_at(&target, &hdr_bytes, &payload)?;
     Ok(cooked)
 }
 
@@ -344,8 +346,9 @@ pub fn cook_gltf_mesh_bytes_at(
     raw_bytes: &[u8],
     compression: MeshCompression,
 ) -> Result<CookedMesh, AssetError> {
-    if cache.contains(key) {
-        return load_cooked_mesh(&cache.path_for(key));
+    let target = cache.path_for(key);
+    if target.is_file() {
+        return load_cooked_mesh(&target);
     }
     let cooked = if is_obj_path(gltf_path) {
         crate::obj_import::cook_obj_bytes(raw_bytes, gltf_path.parent()).map(|m| m.mesh)?
@@ -361,7 +364,7 @@ pub fn cook_gltf_mesh_bytes_at(
         }
         level => mesh_compress::encode_quantized_parts(&cooked, level)?,
     };
-    cache.write_mcook(key, &hdr_bytes, &payload)?;
+    cache.write_mcook_at(&target, &hdr_bytes, &payload)?;
     Ok(cooked)
 }
 
@@ -375,8 +378,9 @@ pub fn cook_gltf_mesh_path_with_compression(
     compression: MeshCompression,
 ) -> Result<CookedMesh, AssetError> {
     let cache = CookCache::new(cache_dir, u64::MAX)?;
-    if cache.contains(*key) {
-        return load_cooked_mesh(&cache.path_for(*key));
+    let target = cache.path_for(*key);
+    if target.is_file() {
+        return load_cooked_mesh(&target);
     }
     let cooked = cook_gltf_mesh_uncached(gltf_path)?;
     let (hdr_bytes, payload) = match compression {
@@ -386,7 +390,7 @@ pub fn cook_gltf_mesh_path_with_compression(
         }
         level => mesh_compress::encode_quantized_parts(&cooked, level)?,
     };
-    cache.write_mcook(*key, &hdr_bytes, &payload)?;
+    cache.write_mcook_at(&target, &hdr_bytes, &payload)?;
     Ok(cooked)
 }
 

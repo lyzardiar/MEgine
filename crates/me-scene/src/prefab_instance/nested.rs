@@ -210,7 +210,7 @@ fn decode(revision: &Revision) -> Result<Document, NestedPrefabFailure> {
     use NestedPrefabFailure::*;
     let text = text(revision)?;
     let header = header(text)?;
-    if header.schema_version > SCENE_SCHEMA_VERSION { return Err(UnsupportedVersion(header.schema_version)); }
+    if header.schema_version != SCENE_SCHEMA_VERSION { return Err(UnsupportedVersion(header.schema_version)); }
     if header.base.is_some() {
         return crate::prefab_variant::PrefabVariantDocument::from_ron(text).map(Document::Variant).map_err(|error| Corrupt(error.to_string()));
     }

@@ -45,6 +45,7 @@ impl Default for FontImportSettings {
 impl FontImportSettings {
     pub fn is_default(&self) -> bool { *self == Self::default() }
 
+    #[cfg(test)]
     pub(crate) fn has_sdf_overrides(&self) -> bool {
         self.sdf_enabled
             || self.sdf_glyph_size != DEFAULT_SDF_GLYPH_SIZE
@@ -434,7 +435,7 @@ mod tests {
     }
 
     #[test]
-    fn font_import_settings_binary_meta_preserves_legacy_and_sdf_layouts() {
+    fn font_import_settings_binary_meta_roundtrips_default_face_and_sdf() {
         let mut meta = AssetMeta::for_path("assets/Fonts/Ui.ttf", ImporterKind::Font);
         let default_bin = meta.encode_bin().unwrap();
         assert!(!default_bin[me_base::MEBIN_MAGIC.len()..].starts_with(b"\xffAssetMeta"));
@@ -452,14 +453,14 @@ mod tests {
             sdf_spread: 10,
         };
         let sdf_bin = meta.encode_bin().unwrap();
-        assert!(sdf_bin[me_base::MEBIN_MAGIC.len()..].starts_with(b"\xffAssetMetaFont\x04"));
+        assert!(!sdf_bin[me_base::MEBIN_MAGIC.len()..].starts_with(b"\xffAssetMeta"));
         let decoded = AssetMeta::parse_bytes(&sdf_bin).unwrap();
         assert_eq!(decoded.guid, meta.guid);
         assert_eq!(decoded.font, meta.font);
 
         meta.texture.anisotropy = 8;
         let combined_bin = meta.encode_bin().unwrap();
-        assert!(combined_bin[me_base::MEBIN_MAGIC.len()..].starts_with(b"\xffAssetMetaFont\x04"));
+        assert!(!combined_bin[me_base::MEBIN_MAGIC.len()..].starts_with(b"\xffAssetMeta"));
         let decoded = AssetMeta::parse_bytes(&combined_bin).unwrap();
         assert_eq!(decoded.texture, meta.texture);
         assert_eq!(decoded.font, meta.font);

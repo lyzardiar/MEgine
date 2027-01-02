@@ -9,7 +9,7 @@ use me_render::{DecalProjector, RenderTargetLayers3D};
 
 #[test]
 fn v103_components_share_one_archive_and_upgrade_sparse_variants() {
-    use crate::{PrefabSourceRef, UiSafeArea, UiTooltipTrigger, prefab_variant::{PrefabVariantDocument, PrefabVariantOp}};
+    use crate::{PrefabSourceRef, UiSafeArea, UiTooltipTrigger, prefab_variant::{PREFAB_VARIANT_SCHEMA_VERSION, PrefabVariantDocument, PrefabVariantOp}};
     use me_physics::{Collider3D, PhysicsCombine3D, PhysicsCombineRule3D};
 
     let mut world = World::new();
@@ -30,12 +30,12 @@ fn v103_components_share_one_archive_and_upgrade_sparse_variants() {
         assert_eq!(reopened.get::<RenderTargetLayers3D>(entity), Some(&layers));
         for name in ["ui_safe_area.apply_top", "ui_tooltip.text", "physics_combine_3d.friction", "render_target_layers_3d.mask"] {
             let base = PrefabSourceRef { guid: None, path: "assets/Panel.prefab.ron".into() };
-            let mut variant = PrefabVariantDocument { schema_version: 102, name: "Panel".into(), base, patches: vec![] };
+            let mut variant = PrefabVariantDocument { schema_version: PREFAB_VARIANT_SCHEMA_VERSION, name: "Panel".into(), base, patches: vec![] };
             let field = name.parse().unwrap();
             let value = read_prefab_field(&scene.entities[0], &field).unwrap().unwrap();
             variant.set_patch(1, &field, Some(PrefabVariantOp::set(&value).unwrap())).unwrap();
             let saved = variant.to_ron_for_save().unwrap();
-            assert_eq!(PrefabVariantDocument::from_ron(&saved).unwrap().schema_version, 103);
+            assert_eq!(PrefabVariantDocument::from_ron(&saved).unwrap().schema_version, PREFAB_VARIANT_SCHEMA_VERSION);
         }
     }
 }

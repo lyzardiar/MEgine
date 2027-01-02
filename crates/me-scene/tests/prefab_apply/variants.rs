@@ -13,15 +13,13 @@ struct Variants {
 }
 
 impl Variants {
-    fn new() -> Self { Self::with_version(PREFAB_VARIANT_SCHEMA_VERSION) }
-
-    fn with_version(schema_version: u32) -> Self {
+    fn new() -> Self {
         let mut fixture = Fixture::new();
         let base = fixture.world.get::<PrefabInstanceNode>(fixture.left[0]).unwrap().source.clone();
         let member = fixture.world.get::<PrefabInstanceNode>(fixture.left[1]).unwrap().source_entity_id;
         let create = |relative, key: &str, value: PrefabFieldValue| {
             let document = PrefabVariantDocument {
-                schema_version,
+                schema_version: PREFAB_VARIANT_SCHEMA_VERSION,
                 name: "Variant".into(), base: base.clone(),
                 patches: vec![PrefabVariantPatch { source_entity_id: member, fields: vec![PrefabVariantField {
                     key: key.into(), op: PrefabVariantOp::set(&value).unwrap(),
@@ -122,18 +120,18 @@ fn pv04_pv05_variant_apply_revert_and_history_restore_exact_bytes_and_instances(
 }
 
 #[test]
-fn directional_shadow_variant_apply_upgrades_v95_and_preserves_explicit_zero() {
+fn directional_shadow_variant_apply_preserves_explicit_zero() {
     use me_render::DirectionalLight;
 
     for edit_field in [true, false] {
-        let mut v = Variants::with_version(95);
+        let mut v = Variants::new();
         let entity = v.left[1];
         let member = v.fixture.world.get::<PrefabInstanceNode>(entity).unwrap().source_entity_id;
         let scope = if edit_field {
             v.fixture.field(entity, "dir_light", DirectionalLight::default());
             let preview = v.preview(component("dir_light"));
             assert_eq!(v.commit(&preview).unwrap(), 1);
-            assert_eq!(v.document().schema_version, 95);
+            assert_eq!(v.document().schema_version, PREFAB_VARIANT_SCHEMA_VERSION);
             v.fixture.field(entity, "dir_light.shadow_strength", Some(0.0_f32));
             field("dir_light.shadow_strength")
         } else {
@@ -145,7 +143,7 @@ fn directional_shadow_variant_apply_upgrades_v95_and_preserves_explicit_zero() {
         let preview = v.preview(scope);
         assert_eq!(v.commit(&preview).unwrap(), 1);
         let written = v.document();
-        assert_eq!(written.schema_version, 96);
+        assert_eq!(written.schema_version, PREFAB_VARIANT_SCHEMA_VERSION);
         let reloaded = written.materialize(&v.fixture.disk()).unwrap().template;
         let row = reloaded.entities.iter().find(|row| row.stable_id == member).unwrap();
         assert_eq!(row.dir_light.unwrap().shadow_strength, Some(0.0));
@@ -153,7 +151,7 @@ fn directional_shadow_variant_apply_upgrades_v95_and_preserves_explicit_zero() {
 
         v.replay(false).unwrap();
         assert_eq!(fs::read(&v.variant_path).unwrap(), old_bytes);
-        assert_eq!(v.document().schema_version, 95);
+        assert_eq!(v.document().schema_version, PREFAB_VARIANT_SCHEMA_VERSION);
         v.replay(true).unwrap();
         assert_eq!(v.document(), written);
     }

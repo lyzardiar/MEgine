@@ -350,8 +350,8 @@ fn checked_scene(root: &Path, inputs: &Path, path: &Path, expected: Option<Asset
         let (asset, settings, hdr) = me_scene_importer::legacy_pbr::import_web(root, &path, &source).map_err(scene_error)?;
         (asset, Some((settings, hdr)), false)
     } else {
-        let (asset, upgraded) = read_scene(root, &path, &source, registry).map_err(scene_error)?;
-        (asset, None, upgraded)
+        let asset = read_scene(root, &path, &source, registry).map_err(scene_error)?;
+        (asset, None, false)
     };
     me_scene::format::try_restore_scene_snapshot(&mut me_ecs::World::new(), &asset)
         .map_err(|error| scene_error(format!("{}: {error}", path.display())))?;

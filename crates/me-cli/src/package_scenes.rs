@@ -98,9 +98,8 @@ impl PackageScenes {
             if is_scene(&path, ".mscene.ron") && records.contains_key(&path.with_extension("bin")) {
                 return Err(corrupt(&path, "enabled scenes share the same binary archive path".into()));
             }
-            let (mut scene, upgraded) = read_scene(project, &path, &inputs.join(&path), &mut registry)
+            let mut scene = read_scene(project, &path, &inputs.join(&path), &mut registry)
                 .map_err(|error| corrupt(&path, error))?;
-            if upgraded { rewritten.insert(path.clone()); }
             me_scene::format::validate_scene_for_restore(&scene)
                 .map_err(|error| corrupt(&path, error.to_string()))?;
             if typed_data.check(&path, &mut scene).map_err(settings_error)? { rewritten.insert(path.clone()); }
@@ -210,9 +209,9 @@ fn copy_scene_extras(source: &Path, output: &Path) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn read_scene(project: &Path, path: &Path, source: &Path, registry: &mut Option<PrefabSourceRegistry>) -> Result<(SceneAsset, bool), String> {
+pub(crate) fn read_scene(project: &Path, path: &Path, source: &Path, registry: &mut Option<PrefabSourceRegistry>) -> Result<SceneAsset, String> {
     let binary = is_scene(path, ".mscene.bin");
-    let (mut scene, diagnostics) = if binary { load_scene_bin_with_diagnostics(source) } else { load_scene_ron_with_diagnostics(source) }
+    let (mut scene, _diagnostics) = if binary { load_scene_bin_with_diagnostics(source) } else { load_scene_ron_with_diagnostics(source) }
         .map_err(|error| format!("{}: {error}", path.display()))?;
     if !binary && scene.entities.iter().any(|record| record.prefab_link.is_some()) {
         if registry.is_none() {
@@ -221,7 +220,7 @@ pub(crate) fn read_scene(project: &Path, path: &Path, source: &Path, registry: &
         materialize_scene_prefabs(&mut scene, registry.as_mut().expect("loaded Prefab registry"))
             .map_err(|error| format!("{}: {error}", path.display()))?;
     }
-    Ok((scene, diagnostics.upgraded_from_legacy()))
+    Ok(scene)
 }
 
 fn scene_paths(project: &Path, dir: &Path, paths: &mut BTreeSet<PathBuf>) -> Result<(), String> {

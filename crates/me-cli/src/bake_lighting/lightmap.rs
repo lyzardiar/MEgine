@@ -72,7 +72,7 @@ pub(super) fn bake(root: &Path, scene: &Path, id: u64, bind: bool) -> Result<(),
     let _scene = SceneWriter::try_lock(root, &location.absolute).map_err(|e| format!("cannot lock scene: {e}"))?;
     let scene = Revision::read(path)?;
     let (mut snapshot, diagnostics) = format::load_scene_ron_bytes_with_diagnostics(&scene.path, scene.required()?).map_err(|e| e.to_string())?;
-    if bind && (diagnostics.upgraded_from_legacy() || !diagnostics.relative_joint_normalization.is_empty()) {
+    if bind && !diagnostics.relative_joint_normalization.is_empty() {
         return Err("save the current scene version before binding a lightmap".into());
     }
     let surface = if snapshot.entities.iter().any(|row| row.prefab_link.is_some()) {

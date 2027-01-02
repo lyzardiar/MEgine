@@ -8,7 +8,8 @@ pub fn cook_native_texture(cache: &CookCache, path: &Path, source: &[u8], settin
     let settings = settings.effective();
     let input = crate::source_image::reader(path, source)?;
     let key = settings.native_cook_key(source);
-    if cache.contains(key) { return Ok((key, load_cooked_texture(&cache.path_for(key))?)); }
+    let target = cache.path_for(key);
+    if target.is_file() { return Ok((key, load_cooked_texture(&target)?)); }
 
     let mut image = input.decode()?.into_rgba8();
     let (width, height) = settings.limited_dimensions(image.width(), image.height());

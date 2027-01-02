@@ -147,12 +147,12 @@ mod tests {
         use me_vfx::{ParticleSystem3D, SerializedParticleModules3D};
         use std::collections::BTreeSet;
 
-        let mut prefab: PrefabAsset = ron::from_str(r#"(
-            schema_version: 20, name: "Particle",
+        let mut prefab: PrefabAsset = ron::from_str(&format!(r#"(
+            schema_version: {}, name: "Particle",
             entities: [(stable_id: 42, name: "Emitter", tag: "", parent_id: None,
                 translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
             )],
-        )"#).unwrap();
+        )"#, crate::SCENE_SCHEMA_VERSION)).unwrap();
         prefab.entities[0].particle_system_3d = Some(ParticleSystem3D::default());
         let mut original = SerializedParticleModules3D::default();
         original.flipbook.mode = ParticleFlipbookMode2D::Static;
@@ -184,13 +184,13 @@ mod tests {
 
     #[test]
     fn particle_prefab_flipbook_overrides_are_compound_and_undoable() {
-        let mut prefab: PrefabAsset = ron::from_str(r#"(
-            schema_version: 20, name: "Particle",
+        let mut prefab: PrefabAsset = ron::from_str(&format!(r#"(
+            schema_version: {}, name: "Particle",
             entities: [(stable_id: 42, name: "Emitter", tag: "", parent_id: None,
                 translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
                 particle_system_2d: Some(()),
             )],
-        )"#).unwrap();
+        )"#, crate::SCENE_SCHEMA_VERSION)).unwrap();
         let source = prefab.entities[0].particle_system_2d.as_mut().unwrap();
         let guid = AssetGuid::from_bytes([5; 16]);
         source.sprite_guid = Some(guid);
@@ -235,13 +235,13 @@ mod tests {
 
     #[test]
     fn particle_prefab_collision_override_is_validated_and_keeps_sub_emitter_slot() {
-        let mut prefab: PrefabAsset = ron::from_str(r#"(
-            schema_version: 20, name: "Particle",
+        let mut prefab: PrefabAsset = ron::from_str(&format!(r#"(
+            schema_version: {}, name: "Particle",
             entities: [(stable_id: 42, name: "Emitter", tag: "", parent_id: None,
                 translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
                 particle_system_2d: Some(()),
             )],
-        )"#).unwrap();
+        )"#, crate::SCENE_SCHEMA_VERSION)).unwrap();
         let field = PrefabParticleField::Collision;
         let source = prefab.entities[0].particle_system_2d.as_ref().unwrap().clone();
         let mut instance = source.clone();

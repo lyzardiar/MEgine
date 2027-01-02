@@ -75,7 +75,7 @@ fn production_cook_preserves_buoyancy_presence_and_prefab_overrides() {
             physics_3d: Default::default(), audio_startup_snapshot: None, entities: vec![liquid, target_record()] };
         let file = project.join(&path);
         if name == "Legacy" {
-            fs::write(&file, ron::to_string(&SceneAsset { schema_version: 72, ..scene }).unwrap()).unwrap();
+            save_scene_ron(&file, &SceneAsset { schema_version: SCENE_SCHEMA_VERSION, ..scene }).unwrap();
         } else {
             save_scene_ron(&file, &scene).unwrap();
         }

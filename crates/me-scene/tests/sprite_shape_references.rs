@@ -84,12 +84,11 @@ fn sprite_shape_explicit_save_preserves_unresolved_slots_and_extracts_disabled_s
         ["edge_sprite", "fill_sprite_slice_id"]);
     assert_eq!(normalize_sprite_shape_references_for_save(&project.0, std::slice::from_mut(&mut record)).unwrap(), 0);
 
-    let legacy = project.sprite("assets/legacy.png");
-    fs::write(project.0.join("assets/legacy.png.meta"), format!("schema: 1\nguid: {}\nimporter: sprite\n", legacy.guid)).unwrap();
-    let mut legacy_record = capture(SpriteShape2D { edge_sprite_path: "assets\\legacy.png".into(), ..Default::default() });
-    assert_eq!(normalize_sprite_shape_references_for_save(&project.0, std::slice::from_mut(&mut legacy_record)).unwrap(), 1);
-    let legacy_shape = legacy_record.sprite_shape_2d.unwrap();
-    assert_eq!((legacy_shape.edge_sprite_guid, legacy_shape.edge_sprite_path.as_str()), (Some(legacy.guid), "assets/legacy.png"));
+    let backslash = project.sprite("assets/backslash.png");
+    let mut backslash_record = capture(SpriteShape2D { edge_sprite_path: "assets\\backslash.png".into(), ..Default::default() });
+    assert_eq!(normalize_sprite_shape_references_for_save(&project.0, std::slice::from_mut(&mut backslash_record)).unwrap(), 1);
+    let backslash_shape = backslash_record.sprite_shape_2d.unwrap();
+    assert_eq!((backslash_shape.edge_sprite_guid, backslash_shape.edge_sprite_path.as_str()), (Some(backslash.guid), "assets/backslash.png"));
 
     let single = project.sprite("assets/single.png");
     project.image("assets/bare.png");

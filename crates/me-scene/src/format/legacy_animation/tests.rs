@@ -207,25 +207,27 @@ fn cartesian_scene_and_history_preserve_points_and_reject_bad_edits() {
 }
 
 #[test]
-fn cartesian_and_timeline_variants_only_upgrade_for_new_animation_data() {
-    use crate::{PrefabSourceRef, prefab_diff::PrefabFieldValue, prefab_variant::{PrefabVariantDocument, PrefabVariantOp}};
+fn cartesian_and_timeline_variants_use_current_schema_version() {
+    use crate::{PrefabSourceRef, prefab_diff::PrefabFieldValue, prefab_variant::{PREFAB_VARIANT_SCHEMA_VERSION, PrefabVariantDocument, PrefabVariantError, PrefabVariantOp}};
     fn version(key: &str, value: &impl serde::Serialize) -> u32 {
         let base = PrefabSourceRef { guid: None, path: "assets/Motion.prefab.ron".into() };
-        let mut doc = PrefabVariantDocument { schema_version: 103, name: "Walk".into(), base, patches: vec![] };
+        let mut doc = PrefabVariantDocument { schema_version: PREFAB_VARIANT_SCHEMA_VERSION, name: "Walk".into(), base, patches: vec![] };
         let op = PrefabVariantOp::set(&PrefabFieldValue::new(value).unwrap()).unwrap();
         doc.set_patch(1, &key.parse().unwrap(), Some(op)).unwrap();
         PrefabVariantDocument::from_ron(&doc.to_ron().unwrap()).unwrap().schema_version
     }
+    let old_doc = format!(r#"(schema_version: 103, name: "Walk", base: (path: "assets/Motion.prefab.ron"), patches: [])"#);
+    assert!(matches!(PrefabVariantDocument::from_ron(&old_doc), Err(PrefabVariantError::UnsupportedVersion(103))));
     let mut old = SerializedAnimatorController::from(&AnimatorController::idle());
     old.states[0].name = "blend_tree_2d_cartesian".into();
     let new = SerializedAnimatorController::from(&cartesian_graph());
-    for (graph, expected) in [(&old, 103), (&new, 104)] {
-        assert_eq!(version("animator_controller", graph), expected);
-        assert_eq!(version("animator_controller.states", &graph.states), expected);
+    for graph in [&old, &new] {
+        assert_eq!(version("animator_controller", graph), PREFAB_VARIANT_SCHEMA_VERSION);
+        assert_eq!(version("animator_controller.states", &graph.states), PREFAB_VARIANT_SCHEMA_VERSION);
     }
-    assert_eq!(version("timeline_player", &SerializedTimelinePlayer::from(&timeline())), 103);
-    assert_eq!(version("timeline_player", &SerializedTimelinePlayer::from(&curved_timeline())), 104);
-    assert_eq!(version("timeline_player.key_curves", &me_anim::TimelineKeyCurves::default()), 104);
+    assert_eq!(version("timeline_player", &SerializedTimelinePlayer::from(&timeline())), PREFAB_VARIANT_SCHEMA_VERSION);
+    assert_eq!(version("timeline_player", &SerializedTimelinePlayer::from(&curved_timeline())), PREFAB_VARIANT_SCHEMA_VERSION);
+    assert_eq!(version("timeline_player.key_curves", &me_anim::TimelineKeyCurves::default()), PREFAB_VARIANT_SCHEMA_VERSION);
 }
 
 fn timeline() -> TimelinePlayer {

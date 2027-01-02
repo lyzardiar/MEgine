@@ -117,14 +117,20 @@ pub fn scan(project: &Path, mount: &Path, excluded: &Path, identities: bool, can
             }
             if kind.is_file() && let Some(ids) = identities.as_mut() {
                 if audio_index::is_audio(&path) {
-                    let relative = path.strip_prefix(project).expect("project mount").to_string_lossy().replace('\\', "/");
-                    match ids.audio.as_mut().expect("building audio index").add_file(relative, actual.join(name)) {
+                    let actual_path = actual.join(name);
+                    let relative = actual_path.strip_prefix(&project_root).or_else(|_| path.strip_prefix(project))
+                        .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, format!("escaped project mount: {}", path.display())))?
+                        .to_string_lossy().replace('\\', "/");
+                    match ids.audio.as_mut().expect("building audio index").add_file(relative, actual_path) {
                         Ok(Some(guid)) if shown => ids.clips.push((path.clone(), guid)),
                         Err(_) => audio_invalid = true,
                         _ => {}
                     }
                 } else if prefab_index::is_prefab_path(name) {
-                    let relative = path.strip_prefix(project).expect("project mount").to_string_lossy().replace('\\', "/");
+                    let actual_path = actual.join(name);
+                    let relative = actual_path.strip_prefix(&project_root).or_else(|_| path.strip_prefix(project))
+                        .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, format!("escaped project mount: {}", path.display())))?
+                        .to_string_lossy().replace('\\', "/");
                     ids.prefabs.add_file(relative, path.clone());
                 }
             }

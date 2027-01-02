@@ -357,8 +357,8 @@ fn v107_rig_constraints_and_foot_ik_transaction_and_validation() {
 
 #[cfg(feature = "ron-format")]
 #[test]
-fn v107_prefab_diff_and_variant_schema_bump() {
-    use crate::prefab_variant::{PrefabVariantDocument, PrefabVariantOp};
+fn v107_prefab_diff_and_variant_schema() {
+    use crate::prefab_variant::{PREFAB_VARIANT_SCHEMA_VERSION, PrefabVariantDocument, PrefabVariantError, PrefabVariantOp};
     let record = |id: u64, name: &str, fields: &str| -> EntityRecord {
         ron::from_str(&format!(
             r#"(stable_id: {id}, name: "{name}", tag: "", translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0), {fields})"#
@@ -409,14 +409,21 @@ fn v107_prefab_diff_and_variant_schema_bump() {
     assert_eq!(world.get::<SerializedRig3D>(actor).unwrap().foot_ik, rig.foot_ik);
     assert!(scene_record_id(&world, actor).is_some());
 
-    // Variant serialization bumps schema version to 107 for new v107 keys.
+    // Variants reject legacy schema versions and persist at the current schema version.
+    let legacy = PrefabVariantDocument {
+        schema_version: 106,
+        name: "Variant".into(),
+        base: source.clone(),
+        patches: Vec::new(),
+    };
+    assert!(matches!(legacy.to_ron(), Err(PrefabVariantError::UnsupportedVersion(106))));
     for (key, value) in [
         ("configurable_joint_3d.break_force", PrefabFieldValue::new(&250.0f32).unwrap()),
         (RIG_CONSTRAINTS_FIELD, PrefabFieldValue::new(&rig.constraints).unwrap()),
         (RIG_FOOT_IK_FIELD, PrefabFieldValue::new(&rig.foot_ik).unwrap()),
     ] {
         let mut doc = PrefabVariantDocument {
-            schema_version: 106,
+            schema_version: PREFAB_VARIANT_SCHEMA_VERSION,
             name: "Variant".into(),
             base: source.clone(),
             patches: Vec::new(),
@@ -424,7 +431,7 @@ fn v107_prefab_diff_and_variant_schema_bump() {
         let op = PrefabVariantOp::set(&value).unwrap();
         doc.set_patch(10, &key.parse().unwrap(), Some(op)).unwrap();
         let saved = PrefabVariantDocument::from_ron(&doc.to_ron().unwrap()).unwrap();
-        assert_eq!(saved.schema_version, 107, "key {key} should bump variant schema to 107");
+        assert_eq!(saved.schema_version, PREFAB_VARIANT_SCHEMA_VERSION, "key {key} should stay at current variant schema");
     }
 }
 

@@ -16,6 +16,17 @@ pub fn normalize_current_scene_with_diagnostics(
     if scene.schema_version != SCENE_SCHEMA_VERSION {
         return Err(SceneFormatError::UnsupportedVersion(scene.schema_version));
     }
+    super::validate_line_renderers(&scene.entities)?;
+    super::legacy_animation::validate_motions(&scene.entities)?;
+    super::legacy_animation::validate_timeline_curves(&scene.entities)?;
+    normalize_scene_body(&mut scene, diagnostics)?;
+    Ok(scene)
+}
+
+fn normalize_scene_body(
+    scene: &mut SceneAsset,
+    diagnostics: &mut SceneLoadDiagnostics,
+) -> Result<(), SceneFormatError> {
     if scene.entities.iter().any(|record| record.animation_player_2d.is_some()) {
         let ids: HashSet<_> = scene.entities.iter().map(|record| record.stable_id).collect();
         for record in &mut scene.entities {
@@ -31,9 +42,6 @@ pub fn normalize_current_scene_with_diagnostics(
             }
         }
     }
-    super::validate_line_renderers(&scene.entities)?;
-    super::legacy_animation::validate_motions(&scene.entities)?;
-    super::legacy_animation::validate_timeline_curves(&scene.entities)?;
     for record in &mut scene.entities {
         if let (Some(mesh), Some(refs)) = (&mut record.mesh, &record.mesh_textures) {
             refs.clear_serialized_layers(mesh);
@@ -69,10 +77,10 @@ pub fn normalize_current_scene_with_diagnostics(
     joints_3d::normalize_bindings(&mut scene.entities);
     diagnostics.relative_joint_normalization = super::relative_joint_2d::normalize_records(&mut scene.entities);
     scene.entities.iter_mut().for_each(lighting_2d::normalize_layer_masks);
-    Ok(scene)
+    Ok(())
 }
 
-pub fn scene_for_save(scene: &SceneAsset) -> Result<Cow<'_, SceneAsset>, SceneFormatError> {
+fn validate_save_records(scene: &SceneAsset) -> Result<(), SceneFormatError> {
     if let Some(err) = scene.entities.iter().flat_map(particle_record_errors).next() {
         return Err(err);
     }
@@ -80,6 +88,31 @@ pub fn scene_for_save(scene: &SceneAsset) -> Result<Cow<'_, SceneAsset>, SceneFo
     super::legacy_animation::validate_motions(&scene.entities)?;
     super::legacy_animation::validate_timeline_curves(&scene.entities)?;
     tilemap::validate_grid_sizes_for_save(&scene.entities)?;
+    Ok(())
+}
+
+fn normalize_save_fields(scene: &mut SceneAsset) {
+    for record in &mut scene.entities {
+        record.rect_transform = record.rect_transform.map(RectTransform::normalized);
+        if let Some(sprite) = &mut record.sprite {
+            sprite.adaptive_threshold = sprite.effective_adaptive_threshold();
+        }
+        if let Some(tilemap) = &mut record.tilemap {
+            tilemap.canonicalize();
+        }
+    }
+}
+
+pub(crate) fn normalize_scene_for_save_in_place(scene: &mut SceneAsset) -> Result<(), SceneFormatError> {
+    validate_save_records(scene)?;
+    scene.schema_version = SCENE_SCHEMA_VERSION;
+    normalize_scene_body(scene, &mut SceneLoadDiagnostics::default())?;
+    normalize_save_fields(scene);
+    Ok(())
+}
+
+pub fn scene_for_save(scene: &SceneAsset) -> Result<Cow<'_, SceneAsset>, SceneFormatError> {
+    validate_save_records(scene)?;
     let normalize = scene.entities.iter().any(|record| record.rect_transform.is_some_and(RectTransform::rotation_needs_normalization)
         || record.sprite.as_ref().is_some_and(|sprite| sprite.adaptive_threshold.to_bits() != sprite.effective_adaptive_threshold().to_bits())
         || record.area_directional_force_2d.is_some_and(|value| !value.is_normalized())
@@ -117,15 +150,7 @@ pub fn scene_for_save(scene: &SceneAsset) -> Result<Cow<'_, SceneAsset>, SceneFo
     }
     let mut scene = scene.clone();
     scene.schema_version = SCENE_SCHEMA_VERSION;
-    let mut scene = normalize_current_scene_with_diagnostics(scene, &mut SceneLoadDiagnostics::default())?;
-    for record in &mut scene.entities {
-        record.rect_transform = record.rect_transform.map(RectTransform::normalized);
-        if let Some(sprite) = &mut record.sprite {
-            sprite.adaptive_threshold = sprite.effective_adaptive_threshold();
-        }
-        if let Some(tilemap) = &mut record.tilemap {
-            tilemap.canonicalize();
-        }
-    }
+    normalize_scene_body(&mut scene, &mut SceneLoadDiagnostics::default())?;
+    normalize_save_fields(&mut scene);
     Ok(Cow::Owned(scene))
 }

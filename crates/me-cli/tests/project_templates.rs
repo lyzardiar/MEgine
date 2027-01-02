@@ -121,7 +121,7 @@ fn pixel_template_preserves_source_imports_and_rebinds_every_scene_sprite() {
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/pixel-2d-template");
     let source_scene_file = source.join("scenes/Main.mscene.ron");
     let raw: SceneAsset = ron::from_str(&fs::read_to_string(&source_scene_file).unwrap()).unwrap();
-    assert_eq!(raw.schema_version, 12);
+    assert_eq!(raw.schema_version, SCENE_SCHEMA_VERSION);
     assert_eq!(raw.entities.len(), 10);
     let source_scene = me_scene_importer::load_scene_ron(&source_scene_file).unwrap();
     assert_eq!(source_scene.schema_version, SCENE_SCHEMA_VERSION);

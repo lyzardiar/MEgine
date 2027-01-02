@@ -18,8 +18,9 @@ pub fn cook_texture_bc7(
     srgb: bool,
     generate_mips: bool,
 ) -> Result<CookedTexture, AssetError> {
-    if cache.contains(key) {
-        return load_cooked_texture(&cache.path_for(key));
+    let target = cache.path_for(key);
+    if target.is_file() {
+        return load_cooked_texture(&target);
     }
 
     let format = if srgb {
@@ -37,7 +38,7 @@ pub fn cook_texture_bc7(
         };
         intel_tex_2::bc7::compress_blocks(&settings, &surface)
     })?;
-    write_and_return_bc_texture(cache, key, width, height, format, mips, data)
+    write_and_return_bc_texture(cache, &target, width, height, format, mips, data)
 }
 
 /// Cook tangent-space normal map RGBA8 into BC5 (RG two-channel high-precision normal compression).
@@ -49,8 +50,9 @@ pub fn cook_texture_bc5_normal(
     rgba: &[u8],
     generate_mips: bool,
 ) -> Result<CookedTexture, AssetError> {
-    if cache.contains(key) {
-        return load_cooked_texture(&cache.path_for(key));
+    let target = cache.path_for(key);
+    if target.is_file() {
+        return load_cooked_texture(&target);
     }
 
     let (mips, data) = encode_bc_mip_chain(width, height, rgba, generate_mips, |cur_rgba, w, h| {
@@ -71,12 +73,12 @@ pub fn cook_texture_bc5_normal(
         };
         intel_tex_2::bc5::compress_blocks(&surface)
     })?;
-    write_and_return_bc_texture(cache, key, mips[0].width, mips[0].height, CookedTextureFormat::Bc5RgUnorm, mips, data)
+    write_and_return_bc_texture(cache, &target, mips[0].width, mips[0].height, CookedTextureFormat::Bc5RgUnorm, mips, data)
 }
 
 fn write_and_return_bc_texture(
     cache: &CookCache,
-    key: CookKey,
+    target: &std::path::Path,
     width: u32,
     height: u32,
     format: CookedTextureFormat,
@@ -91,7 +93,7 @@ fn write_and_return_bc_texture(
     };
     let hdr_bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&header)
         .map_err(|e| AssetError::CorruptCooked(e.to_string()))?;
-    cache.write_mcook(key, &hdr_bytes, &data)?;
+    cache.write_mcook_at(target, &hdr_bytes, &data)?;
     Ok(CookedTexture { width, height, format, mips, data })
 }
 

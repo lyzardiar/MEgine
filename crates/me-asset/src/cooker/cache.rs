@@ -38,15 +38,18 @@ impl CookCache {
         self.write_encoded(key, &envelope::encode_native(header_bytes, payload)?)
     }
 
+    pub(crate) fn write_mcook_at(&self, target: &Path, header_bytes: &[u8], payload: &[u8]) -> Result<(), AssetError> {
+        self.write_encoded_at(target, &envelope::encode_native(header_bytes, payload)?)
+    }
+
     pub(crate) fn write_encoded(&self, key: CookKey, file_bytes: &[u8]) -> Result<PathBuf, AssetError> {
         let target = self.path_for(key);
-        if let Some(parent) = target.parent() { std::fs::create_dir_all(parent)?; }
-        let tmp = target.with_extension(format!("mcook.{}.tmp", crate::file::unique_name()));
-        if let Err(err) = std::fs::write(&tmp, file_bytes).and_then(|()| std::fs::rename(&tmp, &target)) {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(err.into());
-        }
+        self.write_encoded_at(&target, file_bytes)?;
         Ok(target)
+    }
+
+    pub(crate) fn write_encoded_at(&self, target: &Path, file_bytes: &[u8]) -> Result<(), AssetError> {
+        crate::file::atomic_write(target, file_bytes)
     }
 
     /// Evict least-recently-modified `.mcook` files when disk cache exceeds `max_bytes`.

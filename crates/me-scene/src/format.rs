@@ -112,6 +112,7 @@ pub use me_render::SpriteShape2D as SerializedSpriteShape2D;
 pub(crate) use spawn::spawn_prepared_records;
 pub(crate) use spawn::{prepare_spawn_records, resolve_record_bindings, spawn_record, spawn_record_with_id, spawn_records};
 pub use upgrade::{normalize_current_scene_with_diagnostics, scene_for_save};
+pub(crate) use upgrade::normalize_scene_for_save_in_place;
 pub use binary::SCENE_BIN_MAGIC;
 pub use binary::decode_scene_bin;
 pub use binary::{BinaryPreviewNode, read_binary_scene_preview};
@@ -522,12 +523,6 @@ impl Default for SceneLoadDiagnostics {
             source_schema_version: SCENE_SCHEMA_VERSION,
             relative_joint_normalization: HashMap::new(),
         }
-    }
-}
-
-impl SceneLoadDiagnostics {
-    pub fn upgraded_from_legacy(&self) -> bool {
-        self.source_schema_version < SCENE_SCHEMA_VERSION
     }
 }
 

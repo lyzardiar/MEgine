@@ -145,7 +145,7 @@ fn resolve_variant(index: &PrefabAssetIndex, requested: &PrefabSourceRef, source
     use PrefabVariantSourceFailure::{Base, Direct, PrefabVariantCycle};
     use nested::{GraphError, NestedPrefabFailure as Failure};
     index.resolve_strict(requested.guid, &requested.path).map_err(|error| Direct(index_state(error)))?;
-    if version > PREFAB_VARIANT_SCHEMA_VERSION { return Err(Direct(version_state(version)).into()); }
+    if version != PREFAB_VARIANT_SCHEMA_VERSION { return Err(Direct(version_state(version)).into()); }
     let base_ref = base.map_err(|error| Direct(invalid_state(error)))?;
     let source_revision = source.read_revision().map_err(|error| Direct(io_state(error)))?;
     let source_text = revision_text(&source_revision).map_err(Direct)?;

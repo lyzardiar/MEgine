@@ -17,25 +17,37 @@ pub fn load_cooked_texture(path: &Path) -> Result<CookedTexture, AssetError> {
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub(crate) fn is_cached_texture(path: &Path) -> bool {
-    use CookedTextureFormat::{Rgba8Srgb, Rgba8Unorm};
+    use me_base::cooked::{ArchivedCookedTextureFormat, ArchivedMipSlice};
 
     let Ok(bytes) = envelope::read_header_for_classification(path, 1024) else { return false; };
-    let Ok(header) = rkyv::from_bytes::<CookedTextureHeader, rkyv::rancor::Error>(&bytes) else { return false; };
-    if header.width == 0 || header.height == 0 || header.mips.is_empty() || header.mips.len() > 32 { return false; }
+    let Ok(archived) = rkyv::access::<ArchivedCookedTextureHeader, rkyv::rancor::Error>(&bytes) else { return false; };
+    let width = archived.width.to_native();
+    let height = archived.height.to_native();
+    if width == 0 || height == 0 || archived.mips.is_empty() || archived.mips.len() > 32 { return false; }
+    let expected_len = archived.mips.len()
+        .checked_mul(size_of::<ArchivedMipSlice>())
+        .and_then(|n| n.checked_add(size_of::<ArchivedCookedTextureHeader>()));
+    if expected_len != Some(bytes.len()) || archived.mips.as_ptr() as usize != bytes.as_ptr() as usize {
+        return false;
+    }
     // BC7 keeps the logical image size in the header and the padded block extent in each level.
-    let rgba = matches!(header.format, Rgba8Srgb | Rgba8Unorm);
+    let rgba = matches!(archived.format, ArchivedCookedTextureFormat::Rgba8Srgb | ArchivedCookedTextureFormat::Rgba8Unorm);
     let extent = |size: u32| if rgba { Some(size) } else { size.checked_next_multiple_of(4) };
-    let first = &header.mips[0];
-    if extent(header.width) != Some(first.width) || extent(header.height) != Some(first.height) { return false; }
+    let first = &archived.mips[0];
+    if extent(width) != Some(first.width.to_native()) || extent(height) != Some(first.height.to_native()) { return false; }
     let mut offset = 0u32;
-    for mip in &header.mips {
-        let size = if rgba { rgba_bytes(mip.width, mip.height) }
-            else { mip.width.div_ceil(4).checked_mul(mip.height.div_ceil(4)).and_then(|blocks| blocks.checked_mul(16)) };
-        if mip.offset != offset || mip.byte_len == 0 || size != Some(mip.byte_len) { return false; }
-        let Some(next) = offset.checked_add(mip.byte_len) else { return false; };
+    for mip in archived.mips.iter() {
+        let mw = mip.width.to_native();
+        let mh = mip.height.to_native();
+        let mo = mip.offset.to_native();
+        let ml = mip.byte_len.to_native();
+        let size = if rgba { rgba_bytes(mw, mh) }
+            else { mw.div_ceil(4).checked_mul(mh.div_ceil(4)).and_then(|blocks| blocks.checked_mul(16)) };
+        if mo != offset || ml == 0 || size != Some(ml) { return false; }
+        let Some(next) = offset.checked_add(ml) else { return false; };
         offset = next;
     }
-    rkyv::to_bytes::<rkyv::rancor::Error>(&header).is_ok_and(|encoded| encoded.as_slice() == bytes.as_slice())
+    true
 }
 
 /// Decode a verified texture directly from VFS bytes. The browser accepts raw RGBA8 frames.
@@ -54,7 +66,7 @@ pub fn cook_texture_rgba8(cache: &CookCache, key: CookKey, width: u32, height: u
         return Err(envelope::corrupt("RGBA8 input size does not match dimensions"));
     }
     let target = cache.path_for(key);
-    if cache.contains(key) { return load_cooked_texture(&target); }
+    if target.is_file() { return load_cooked_texture(&target); }
     let format = if srgb { CookedTextureFormat::Rgba8Srgb } else { CookedTextureFormat::Rgba8Unorm };
     let (mut w, mut h) = (width, height);
     let mut mips = vec![MipSlice { width, height, offset: 0, byte_len: rgba.len() as u32 }];
@@ -70,7 +82,7 @@ pub fn cook_texture_rgba8(cache: &CookCache, key: CookKey, width: u32, height: u
     }
     let header = CookedTextureHeader { width, height, format, mips };
     let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&header).map_err(envelope::corrupt)?;
-    cache.write_encoded(key, &envelope::encode_raw(&bytes, &data)?)?;
+    cache.write_encoded_at(&target, &envelope::encode_raw(&bytes, &data)?)?;
     Ok(CookedTexture { width, height, format, mips: header.mips, data })
 }
 

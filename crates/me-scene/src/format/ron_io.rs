@@ -100,7 +100,6 @@ fn ron_decoder_rejects_legacy_versions() {
         ));
     }
     let current = format!(r#"(schema_version: {SCENE_SCHEMA_VERSION}, name: "Current", entities: [])"#);
-    let (scene, diagnostics) = decode_scene_ron(&current).map(|s| (s, SceneLoadDiagnostics::default())).unwrap();
+    let scene = decode_scene_ron(&current).unwrap();
     assert_eq!(scene.schema_version, SCENE_SCHEMA_VERSION);
-    assert!(!diagnostics.upgraded_from_legacy());
 }

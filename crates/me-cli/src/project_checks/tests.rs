@@ -403,7 +403,8 @@ fn validate_texture_import_reports_zero_max_size_and_normal_srgb_conflict() {
     let mut issues = Vec::new();
     let inventory = assets::Inventory::scan(&project, &mut issues);
     assert!(inventory.missing.is_empty());
-    assert_eq!(issues.len(), 2, "{issues:?}");
+    assert_eq!(issues.len(), 3, "{issues:?}");
+    assert!(issues.iter().any(|issue| issue.contains("legacy_normal.png.meta")), "{issues:?}");
     assert!(issues.iter().any(|issue| issue.contains("invalid.png.meta") && issue.contains("texture.max_size")), "{issues:?}");
     assert!(issues.iter().any(|issue| issue.contains("conflict.png.meta") && issue.contains("texture.srgb") && issue.contains("texture.normal_map")), "{issues:?}");
 }

@@ -4,7 +4,7 @@ use bevy_ecs::prelude::*;
 use me_asset::{AssetMeta, create_prefab_asset};
 use me_base::Vec3;
 use me_scene::*;
-use me_scene::prefab_diff::{PrefabFieldValue, is_override_metadata};
+use me_scene::prefab_diff::PrefabFieldValue;
 use me_scene::prefab_instance::nested::{NestedPrefabFailure, NestedPrefabWorkspace, NestedRevertScope, revert_scene_position, scene_position};
 use me_scene::transaction::{PrefabApplyError, PrefabApplyScope, commit_prefab_apply, preview_prefab_apply};
 use std::{fs, path::{Path, PathBuf}, sync::atomic::{AtomicU64, Ordering}};
@@ -132,46 +132,16 @@ fn nested_canvas_and_scaler_revert_separately_and_survive_reopen() {
 }
 
 #[test]
-fn legacy_nested_sprite_skin_maps_the_child_root_before_recovering_overrides() {
-    use me_render::sprite_skin::{SharedSpriteSkeleton2D, SpritePartMember2D};
+fn nested_prefab_rejects_legacy_schema_versions() {
     let scratch = Scratch::new();
     let project = &scratch.0;
-    let mut root = record(10, None);
-    root.shared_sprite_skeleton_2d = Some(SharedSpriteSkeleton2D {
-        library_guid: me_base::AssetGuid([8; 16]), library_path: "assets/parts.spriteparts.ron".into(),
-    });
-    let mut arm = record(11, Some(10));
-    arm.sprite_skin_2d = Some(SerializedSpriteSkin2D {
-        shared_member: Some(SpritePartMember2D { group_root_id: 10, category_id: 1, part_id: 4 }), ..Default::default()
-    });
-    let child = source(project, "Child", &prefab("Child", vec![root.clone(), arm.clone()]));
-    for (row, id, parent) in [(&mut root, 2, 1), (&mut arm, 3, 2)] {
-        row.prefab_link = Some(SerializedPrefabLink { source: child.clone(), instance_root_id: 2, source_entity_id: row.stable_id, overridden_fields: Default::default() });
-        row.stable_id = id;
-        row.parent_id = Some(parent);
-    }
-    arm.sprite_skin_2d.as_mut().unwrap().enabled = false;
-    let mut legacy = PrefabAsset { schema_version: 94, ..prefab("Parent", vec![record(1, None), root, arm]) };
-    let parent = source(project, "Parent", &legacy);
-    assert!(upgrade_prefab(PrefabAsset { schema_version: SCENE_SCHEMA_VERSION, ..legacy.clone() }).is_err());
-    legacy.entities[2].prefab_link.as_mut().unwrap().instance_root_id = 7;
-    assert!(upgrade_prefab(legacy.clone()).is_err());
-    let link = legacy.entities[2].prefab_link.as_mut().unwrap();
-    link.instance_root_id = 2;
-    link.overridden_fields.insert("sprite_skin_2d.binding".into());
-    assert!(upgrade_prefab(legacy).is_err());
-    let check = |asset: &PrefabAsset| {
-        let arm = asset.entities.iter().find(|row| row.stable_id == 3).unwrap();
-        let skin = arm.sprite_skin_2d.as_ref().unwrap();
-        assert_eq!(skin.shared_member.unwrap().group_root_id, 2);
-        assert!(!skin.enabled);
-        assert_eq!(arm.prefab_link.as_ref().unwrap().overridden_fields, ["sprite_skin_2d.enabled".into()].into());
-    };
-    let mut workspace = NestedPrefabWorkspace::open(project, &parent).unwrap();
-    check(&workspace.resolve().unwrap().1);
-    workspace.save().unwrap();
-    check(workspace.authored());
-    check(&NestedPrefabWorkspace::open(project, &parent).unwrap().resolve().unwrap().1);
+    let legacy = PrefabAsset { schema_version: 94, ..prefab("LegacyParent", vec![record(1, None)]) };
+    let parent = source(project, "LegacyParent", &legacy);
+    assert!(NestedPrefabWorkspace::open(project, &parent).is_err());
+    assert!(matches!(
+        upgrade_prefab(legacy),
+        Err(me_scene::format::SceneFormatError::UnsupportedVersion(94))
+    ));
 }
 
 fn legacy_nested_nav_agent_prefabs(project: &Path) -> (PrefabAsset, PrefabSourceRef, PrefabSourceRef) {
@@ -183,44 +153,9 @@ fn legacy_nested_nav_agent_prefabs(project: &Path) -> (PrefabAsset, PrefabSource
     position.stable_id = 2;
     position.parent_id = Some(1);
     position.nav_agent_3d.as_mut().unwrap().speed = 7.0;
-    position.prefab_link = Some(SerializedPrefabLink { source: child.clone(), instance_root_id: 2, source_entity_id: 1, overridden_fields: Default::default() });
-    let parent = source(project, "Parent", &PrefabAsset { schema_version: 94, ..prefab("Parent", vec![record(1, None), position]) });
+    position.prefab_link = Some(SerializedPrefabLink { source: child.clone(), instance_root_id: 2, source_entity_id: 1, overridden_fields: ["nav_agent_3d.speed".into()].into() });
+    let parent = source(project, "Parent", &prefab("Parent", vec![record(1, None), position]));
     (child_template, child, parent)
-}
-
-#[test]
-fn legacy_nested_nav_agent_migrates_after_child_recovers() {
-    let scratch = Scratch::new();
-    let project = &scratch.0;
-    let (mut child_template, child, parent) = legacy_nested_nav_agent_prefabs(project);
-    let child_path = project.join(&child.path);
-    let parked = project.join("Parked.prefab.ron.bak");
-    fs::rename(&child_path, &parked).unwrap();
-
-    let mut workspace = NestedPrefabWorkspace::open(project, &parent).unwrap();
-    let pending = workspace.authored().clone();
-    let member = pending.entities.iter().find(|record| record.stable_id == 2).unwrap();
-    let keys = &member.prefab_link.as_ref().unwrap().overridden_fields;
-    assert_eq!(keys.len(), 1);
-    assert!(keys.iter().all(|key| is_override_metadata(key)));
-    assert_eq!(member.nav_agent_3d.unwrap().speed, 7.0);
-    assert!(workspace.resolve().is_err());
-    assert_eq!(workspace.authored(), &pending);
-
-    let assert_agent = |asset: &PrefabAsset, acceleration| {
-        let member = asset.entities.iter().find(|record| record.stable_id == 2).unwrap();
-        let agent = member.nav_agent_3d.unwrap();
-        assert_eq!((agent.speed, agent.acceleration), (7.0, acceleration));
-        assert_eq!(member.prefab_link.as_ref().unwrap().overridden_fields, ["nav_agent_3d.speed".into()].into());
-    };
-    fs::rename(&parked, &child_path).unwrap();
-    assert_agent(&workspace.resolve().unwrap().1, 8.0);
-    workspace.save().unwrap();
-    assert_agent(workspace.authored(), 8.0);
-    let agent = child_template.entities[0].nav_agent_3d.as_mut().unwrap();
-    (agent.speed, agent.acceleration) = (11.0, 13.0);
-    fs::write(&child_path, ron::to_string(&child_template).unwrap()).unwrap();
-    assert_agent(&NestedPrefabWorkspace::open(project, &parent).unwrap().resolve().unwrap().1, 13.0);
 }
 
 #[test]

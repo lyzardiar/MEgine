@@ -42,6 +42,39 @@ pub(crate) fn is_link(metadata: &std::fs::Metadata) -> bool {
     metadata.file_type().is_symlink()
 }
 
+fn is_hard_link_unsupported(error: &std::io::Error) -> bool {
+    if matches!(error.kind(), std::io::ErrorKind::Unsupported | std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::CrossesDevices) {
+        return true;
+    }
+    #[cfg(unix)]
+    if matches!(error.raw_os_error(), Some(1 | 18 | 38 | 45 | 95)) {
+        // EPERM (1), EXDEV (18), ENOSYS (38), macOS ENOTSUP (45), Linux EOPNOTSUPP/ENOTSUP (95)
+        return true;
+    }
+    #[cfg(windows)]
+    if matches!(error.raw_os_error(), Some(1 | 5 | 17 | 50)) {
+        // ERROR_INVALID_FUNCTION (1), ERROR_ACCESS_DENIED (5), ERROR_NOT_SAME_DEVICE (17), ERROR_NOT_SUPPORTED (50)
+        return true;
+    }
+    false
+}
+
+fn publish_no_clobber(staged: &Path, dest: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    match std::fs::hard_link(staged, dest) {
+        Ok(()) => Ok(()),
+        Err(error) if is_hard_link_unsupported(&error) => {
+            let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(dest)?;
+            let written = file.write_all(bytes).and_then(|()| file.sync_all());
+            drop(file);
+            if written.is_err() {
+                let _ = std::fs::remove_file(dest);
+            }
+            written
+        }
+        Err(error) => Err(error),
+    }
+}
+
 pub(crate) fn publish_pair(asset: &Path, asset_bytes: &[u8], sidecar: &Path, sidecar_bytes: &[u8]) -> std::io::Result<()> {
     let name = crate::file::unique_name();
     let staged_asset = asset.with_file_name(format!(".asset-{name}.tmp"));
@@ -55,9 +88,10 @@ pub(crate) fn publish_pair(asset: &Path, asset_bytes: &[u8], sidecar: &Path, sid
             file.sync_all()?;
         }
         // Hard links publish complete files with atomic no-clobber behavior.
-        std::fs::hard_link(&staged_sidecar, sidecar)?;
-        if let Err(error) = std::fs::hard_link(&staged_asset, asset) {
-            std::fs::remove_file(sidecar)?;
+        // Fall back to create_new copy on filesystems without hard-link support (FAT32/exFAT/SMB).
+        publish_no_clobber(&staged_sidecar, sidecar, sidecar_bytes)?;
+        if let Err(error) = publish_no_clobber(&staged_asset, asset, asset_bytes) {
+            let _ = std::fs::remove_file(sidecar);
             return Err(error);
         }
         Ok(())

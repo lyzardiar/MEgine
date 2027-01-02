@@ -11,7 +11,7 @@ pub use references::remap_prefab_record_references;
 pub use registry::{PrefabSourceRegistry, PrefabVariantSourceFailure, PrefabVariantSourceIssue, RegisteredPrefabSource, RegisteredPrefabVariant};
 pub(crate) use references::{map_references, reserve_missing_record_ids};
 
-use crate::format::{EntityRecord, PrefabAsset, SCENE_SCHEMA_VERSION, SceneAsset, SceneFormatError, scene_for_save, spawn_records};
+use crate::format::{EntityRecord, PrefabAsset, SCENE_SCHEMA_VERSION, SceneAsset, SceneFormatError, normalize_scene_for_save_in_place, spawn_records};
 use crate::{capture_scene_document, capture_scene_subtree, record_keys::{assign_document_ids, occupied_document_ids}, scene_record_id};
 use bevy_ecs::prelude::*;
 #[cfg(feature = "ron-format")]
@@ -191,10 +191,11 @@ pub fn save_prefab_subtree(_world: &mut World, _root: Entity, _project: &Path, _
     Err(invalid("RON format disabled in this build"))
 }
 
-/// Validate and normalize an authoring template in memory with the scene migration rules.
-pub fn upgrade_prefab(mut prefab: PrefabAsset) -> Result<PrefabAsset, SceneFormatError> {
-    if prefab.schema_version < 2 { return Err(invalid(format!("schema version {} is below 2", prefab.schema_version))); }
-    if prefab.schema_version > SCENE_SCHEMA_VERSION { return Err(SceneFormatError::UnsupportedVersion(prefab.schema_version)); }
+/// Validate and normalize an authoring template in memory.
+pub fn upgrade_prefab(prefab: PrefabAsset) -> Result<PrefabAsset, SceneFormatError> {
+    if prefab.schema_version != SCENE_SCHEMA_VERSION {
+        return Err(SceneFormatError::UnsupportedVersion(prefab.schema_version));
+    }
     for record in &prefab.entities {
         crate::prefab_diff::validate_prefab_fields(record).map_err(|error| invalid(format!("entity {}: {error}", record.stable_id)))?;
     }
@@ -207,27 +208,9 @@ pub fn upgrade_prefab(mut prefab: PrefabAsset) -> Result<PrefabAsset, SceneForma
     let groups = crate::sprite_parts_2d::references::prefab_roots(&prefab.entities)?;
     let order = crate::transaction::prefab_subtree_order(&prefab.entities, root);
     if order.len() != ids.len() { return Err(invalid("cyclic or disconnected source hierarchy")); }
-    let schema = prefab.schema_version;
-    let mut siblings: HashMap<Option<u64>, u32> = HashMap::new();
-    for record in &mut prefab.entities {
-        if schema == 2 {
-            let next = siblings.entry(record.parent_id).or_default();
-            record.sibling_index = *next;
-            *next = next.saturating_add(1);
-        }
-        let transitional_inline_text = schema == 33
-            && record.ui_text.as_ref().is_some_and(crate::UiText::has_inline_sprite_data);
-        if schema < 34 && !transitional_inline_text {
-            if let Some(text) = &mut record.ui_text { text.rich_text = false; }
-            record.ui_text_links = None;
-        }
-        if schema < 70 {
-            record.constant_force_2d = None;
-        }
-    }
-    let scene = SceneAsset { schema_version: SCENE_SCHEMA_VERSION, name: prefab.name, physics_2d: Default::default(), physics_3d: Default::default(), audio_startup_snapshot: None, entities: prefab.entities };
-    let mut scene = scene_for_save(&scene)?.into_owned();
-    // Retain authored sibling order, including migrated v2 ordering.
+    let mut scene = SceneAsset { schema_version: SCENE_SCHEMA_VERSION, name: prefab.name, physics_2d: Default::default(), physics_3d: Default::default(), audio_startup_snapshot: None, entities: prefab.entities };
+    normalize_scene_for_save_in_place(&mut scene)?;
+    // Retain authored sibling order.
     me_base::sort::sort_by_key(&mut scene.entities, |record| record.sibling_index);
     let order = crate::transaction::prefab_subtree_order(&scene.entities, root);
     let mut by_id: HashMap<_, _> = scene.entities.into_iter().map(|record| (record.stable_id, record)).collect();

@@ -186,7 +186,7 @@ fn check_edit_path(path: &Path) -> Result<(), AssetError> {
 pub(crate) fn resolve_sprite<'a>(sprites: &'a SpriteAssetIndex, key: SpriteKey, path: &str, dimensions: impl FnOnce(&SpriteAssetSource) -> Result<[u32; 2], AssetError>) -> Result<ResolvedTileSprite<'a>, AssetError> {
     let dependency_error = |error: AssetError| invalid(format!("Sprite {} #{} (hint {:?}): {}", key.guid, key.slice_id, path, diagnostic(&error)));
     let source = sprites.resolve(Some(key.guid), path).map_err(dependency_error)?;
-    if !(1..=ASSET_META_SCHEMA_VERSION).contains(&source.meta.schema_version) {
+    if source.meta.schema_version != ASSET_META_SCHEMA_VERSION {
         return Err(dependency_error(invalid(format!("{}: unsupported Sprite sidecar schema {}", source.relative, source.meta.schema_version))));
     }
     let size = dimensions(source).map_err(dependency_error)?;

@@ -14,12 +14,11 @@ use me_project::{Project, relative_path};
 use me_scene::{PrefabSourceRegistry, SceneAsset};
 use std::{collections::BTreeSet, ffi::OsString, path::{Path, PathBuf}};
 
-pub(crate) const USAGE: [&str; 6] = [
+pub(crate) const USAGE: [&str; 5] = [
     "me-cli validate <project>",
     "me-cli doctor [--target web-wasm|android-apk] [--abi <csv>] [--project <dir>]",
     "me-cli test <project> [--frames <count>]",
     "me-cli migrate-meta <project> [--apply]    Preview missing model, texture and audio sidecars",
-    "me-cli migrate-scenes <project> [--include-meta | --restore <backup-id>] [--dry-run]",
     "me-cli script-sdk <project>    Create or update generated TypeScript declarations",
 ];
 
@@ -30,8 +29,7 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), i32> {
         Some("doctor") => (USAGE[1], doctor),
         Some("test") => (USAGE[2], test_command),
         Some("migrate-meta") => (USAGE[3], migrate_meta::command),
-        Some("migrate-scenes") => (USAGE[4], crate::migrate_scenes::command),
-        Some("script-sdk") => (USAGE[5], script_sdk),
+        Some("script-sdk") => (USAGE[4], script_sdk),
         _ => return Err(2),
     };
     if tail.len() == 1 && (tail[0] == "--help" || tail[0] == "-h") {
@@ -137,7 +135,7 @@ fn load_scene(project: &Project, path: &Path, prefabs: &mut Option<PrefabSourceR
         return Err(format!("{}: expected an .mscene.ron or .mscene.bin scene", path.display()));
     }
     let source = project_file(&project.root, path)?;
-    let (scene, _) = read_scene(&project.root, path, &source, prefabs)?;
+    let scene = read_scene(&project.root, path, &source, prefabs)?;
     me_scene::format::validate_scene_for_restore(&scene).map_err(|error| format!("{}: {error}", path.display()))?;
     Ok(scene)
 }

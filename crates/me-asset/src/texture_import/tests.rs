@@ -91,7 +91,7 @@ fn raw_image_filter_round_trips_ron_and_binary_sidecars() {
     meta.texture.raw_image_filter = SpriteFilterMode::Linear;
     let edited_ron = ron::to_string(&meta).unwrap();
     let edited_bin = meta.encode_bin().unwrap();
-    assert!(edited_bin[me_base::MEBIN_MAGIC.len()..].starts_with(b"\xffAssetMetaFilter\x01"));
+    assert!(!edited_bin[me_base::MEBIN_MAGIC.len()..].starts_with(b"\xffAssetMeta"));
     for bytes in [edited_ron.as_bytes(), &edited_bin] {
         let current = AssetMeta::parse_bytes(bytes).unwrap();
         assert_eq!(current.guid, meta.guid);
@@ -102,7 +102,7 @@ fn raw_image_filter_round_trips_ron_and_binary_sidecars() {
         meta.texture.desktop_format = DesktopTextureFormat::Rgba8;
         let ron = ron::to_string(&meta).unwrap();
         let bin = meta.encode_bin().unwrap();
-        assert!(bin[me_base::MEBIN_MAGIC.len()..].starts_with(b"\xffAssetMetaTexture\x02"));
+        assert!(!bin[me_base::MEBIN_MAGIC.len()..].starts_with(b"\xffAssetMeta"));
         for bytes in [ron.as_bytes(), &bin] {
             let restored = AssetMeta::parse_bytes(bytes).unwrap();
             assert_eq!((restored.guid, restored.texture), (meta.guid, meta.texture));
@@ -115,13 +115,16 @@ fn raw_image_filter_round_trips_ron_and_binary_sidecars() {
 }
 
 #[test]
-fn texture_import_preserves_legacy_guid_and_rejects_malformed_current_sidecar() {
+fn texture_import_rejects_legacy_and_malformed_sidecars() {
     let path = "assets/brick_normal.png";
     let mut meta = AssetMeta::for_path(path, ImporterKind::TextureNormal);
     let legacy = format!("guid: {}\n", meta.guid);
-    let fallback = texture_meta_from_bytes(Some(legacy.as_bytes()), path, true).unwrap();
-    assert_eq!(fallback.guid, meta.guid);
-    assert_eq!(fallback.texture, TextureImportSettings { srgb: false, normal_map: true, generate_mips: true, max_size: u32::MAX, ..Default::default() });
+    assert!(texture_meta_from_bytes(Some(legacy.as_bytes()), path, true).is_err());
+
+    let mut v1 = meta.clone();
+    v1.schema_version = 1;
+    let v1_ron = ron::to_string(&v1).unwrap();
+    assert!(texture_meta_from_bytes(Some(v1_ron.as_bytes()), path, true).is_err());
 
     meta.texture = TextureImportSettings { max_size: 32, ..Default::default() };
     let text = ron::to_string(&meta).unwrap();
@@ -153,9 +156,7 @@ fn texture_import_defaults_to_linear_bc5_when_normal_sidecar_omits_settings() {
     let inferred = texture_meta_from_bytes(None, path, true).unwrap();
     assert!(inferred.texture.normal_map);
     let guid_only = format!("(guid: {guid})");
-    let legacy = texture_meta_from_bytes(Some(guid_only.as_bytes()), path, true).unwrap();
-    assert_eq!(legacy.guid, meta.guid);
-    assert_eq!(legacy.texture, inferred.texture);
+    assert!(texture_meta_from_bytes(Some(guid_only.as_bytes()), path, true).is_err());
 
     for importer in [ImporterKind::TextureColor, ImporterKind::TextureNormal] {
         let explicit = AssetMeta { importer, texture: TextureImportSettings::default(), ..meta.clone() };
@@ -190,7 +191,7 @@ fn sampler_wrap_and_anisotropy_round_trip_without_invalidating_cook_key() {
 
     let edited_ron = ron::to_string(&meta).unwrap();
     let edited_bin = meta.encode_bin().unwrap();
-    assert!(edited_bin[me_base::MEBIN_MAGIC.len()..].starts_with(b"\xffAssetMetaTexture\x03"));
+    assert!(!edited_bin[me_base::MEBIN_MAGIC.len()..].starts_with(b"\xffAssetMeta"));
     for bytes in [edited_ron.as_bytes(), &edited_bin] {
         let loaded = AssetMeta::parse_bytes(bytes).unwrap();
         assert_eq!(loaded.guid, meta.guid);

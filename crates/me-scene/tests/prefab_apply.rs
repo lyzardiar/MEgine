@@ -133,7 +133,7 @@ fn field_then_component_preserve_sibling_overrides_and_inherit_other_keys() {
     f.field(right, "sprite.color", GREEN);
     let before_history = f.history();
     let color = preview_prefab_apply(&mut f.world, &f.project, left, field("sprite.color")).unwrap();
-    assert_eq!(color.source_version(), 17);
+    assert_eq!(color.source_version(), SCENE_SCHEMA_VERSION);
     assert_eq!(color.items().len(), 1);
     assert_eq!(color.items()[0].source_entity_id, 11);
     assert_eq!(color.items()[0].before.as_ref().unwrap().decode::<[f32; 4]>().unwrap(), BLUE);

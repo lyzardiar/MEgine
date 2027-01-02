@@ -1,5 +1,5 @@
-//! Resolve texture settings from current and legacy sidecars without writing to the project.
-use super::{ASSET_META_SCHEMA_VERSION, AssetError, AssetGuid, AssetMeta, ImporterKind, SpriteFilterMode};
+//! Resolve texture settings from sidecars without writing to the project.
+use super::{ASSET_META_SCHEMA_VERSION, AssetError, AssetMeta, ImporterKind, SpriteFilterMode};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -131,54 +131,10 @@ pub fn texture_meta_from_bytes(bytes: Option<&[u8]>, relative: &str, fallback_sr
         AssetMeta { texture, ..AssetMeta::for_path(relative, importer) }
     };
     let Some(bytes) = bytes else { return Ok(fallback()); };
-    let meta = match AssetMeta::parse_bytes(bytes) {
-        Ok(meta) => meta,
-        Err(error) => {
-            let guid = legacy_texture_guid(bytes).ok_or_else(|| error_at(error))?;
-            AssetMeta { guid, ..fallback() }
-        }
-    };
-    if meta.guid.is_zero() || !(1..=ASSET_META_SCHEMA_VERSION).contains(&meta.schema_version) {
+    let meta = AssetMeta::parse_bytes(bytes).map_err(error_at)?;
+    if meta.guid.is_zero() || meta.schema_version != ASSET_META_SCHEMA_VERSION {
         return Err(error_at(AssetError::InvalidMeta(format!("invalid GUID or metadata schema {}", meta.schema_version))));
     }
     if matches!(meta.importer, ImporterKind::TextureColor | ImporterKind::TextureNormal) { meta.texture.validate().map_err(error_at)?; }
     Ok(meta)
-}
-
-fn legacy_texture_guid(bytes: &[u8]) -> Option<AssetGuid> {
-    #[cfg(feature = "ron-format")]
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct GuidOnly<T> { guid: T }
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct LegacyJson {
-        guid: String,
-        #[serde(default, rename = "schemaVersion", alias = "schema_version")]
-        schema: Option<u32>,
-        importer: Option<String>,
-    }
-
-    let text = std::str::from_utf8(bytes).ok()?.trim_start_matches('\u{feff}').trim();
-    if text.starts_with('{') {
-        let meta = serde_json::from_str::<LegacyJson>(text).ok()?;
-        if meta.schema.is_some_and(|schema| schema != 1) || meta.importer.is_some_and(|importer| importer != "texture") { return None; }
-        return meta.guid.parse().ok();
-    }
-    #[cfg(feature = "ron-format")]
-    if text.starts_with('(') {
-        return ron::from_str::<GuidOnly<AssetGuid>>(text).ok().map(|meta| meta.guid)
-            .or_else(|| ron::from_str::<GuidOnly<String>>(text).ok()?.guid.parse().ok());
-    }
-    let mut guid = None;
-    for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
-        let (key, value) = line.split_once(':')?;
-        match key {
-            "guid" if guid.is_none() => guid = Some(value.trim().trim_matches('"').parse().ok()?),
-            "schema" if value.trim() == "1" => {}
-            "importer" if value.trim() == "texture" => {}
-            _ => return None,
-        }
-    }
-    guid
 }

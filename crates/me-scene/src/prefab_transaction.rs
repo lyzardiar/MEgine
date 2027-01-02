@@ -245,6 +245,9 @@ pub(super) fn staged_revert_node(world: &World, bits: u64, key: &PrefabFieldId, 
         canvas.reference_resolution = scaler.reference_resolution;
         canvas.match_width_or_height = scaler.match_width_or_height;
         canvas.scale_factor = scaler.scale_factor;
+        canvas.fallback_screen_dpi = scaler.fallback_screen_dpi;
+        canvas.default_sprite_dpi = scaler.default_sprite_dpi;
+        canvas.reference_pixels_per_unit = scaler.reference_pixels_per_unit;
     } else {
         copy_prefab_field(&mut after, upstream, &map, key)?;
     }

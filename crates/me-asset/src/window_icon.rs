@@ -39,7 +39,7 @@ fn read_identity(path: &Path) -> Result<AssetGuid, String> {
     let sidecar = AssetMeta::sidecar_path(path);
     let bytes = read_limited(&sidecar, MAX_SIDECAR_BYTES)?;
     let meta = AssetMeta::parse_bytes(&bytes).map_err(|error| at(&sidecar, error))?;
-    if meta.guid.is_zero() || !(1..=ASSET_META_SCHEMA_VERSION).contains(&meta.schema_version) {
+    if meta.guid.is_zero() || meta.schema_version != ASSET_META_SCHEMA_VERSION {
         return Err(at(&sidecar, "expected a nonzero asset GUID and supported metadata schema"));
     }
     if meta.importer != ImporterKind::TextureColor || meta.texture.normal_map {

@@ -237,7 +237,7 @@ impl PrefabSourceRegistry {
             }
         };
         if let Some(base) = header.base { return read_variant(&self.index, requested, matched.source, header.schema_version, &base, replacement); }
-        if header.schema_version > SCENE_SCHEMA_VERSION {
+        if header.schema_version != SCENE_SCHEMA_VERSION {
             return unavailable_source(version_state(header.schema_version));
         }
         let template = match read_base(text) {

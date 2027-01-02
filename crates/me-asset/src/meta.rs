@@ -360,21 +360,41 @@ impl AssetMeta {
     fn parse_ron(text: &str) -> Result<Self, ron::error::SpannedError> {
         #[derive(Deserialize)]
         #[serde(rename = "AssetMeta")]
-        struct TextureField {
+        struct RawAssetMeta {
+            schema_version: u32,
+            guid: AssetGuid,
+            importer: ImporterKind,
             #[serde(default, deserialize_with = "read_explicit_texture")]
             texture: Option<TextureImportSettings>,
+            #[serde(default)]
+            sprite: SpriteImportSettings,
+            #[serde(default)]
+            audio: AudioImportSettings,
+            #[serde(default)]
+            font: crate::FontImportSettings,
+            #[serde(default)]
+            prefab_canvas: Option<[u32; 2]>,
+            #[serde(default)]
+            mesh: Option<MeshImportSettings>,
         }
 
         fn read_explicit_texture<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<TextureImportSettings>, D::Error> {
             TextureImportSettings::deserialize(input).map(Some)
         }
 
-        let mut meta: Self = ron::from_str(text)?;
-        if meta.importer == ImporterKind::TextureNormal && meta.texture == TextureImportSettings::default()
-            && ron::from_str::<TextureField>(text)?.texture.is_none() {
-            meta.texture = TextureImportSettings::for_importer(meta.importer);
-        }
-        Ok(meta)
+        let raw: RawAssetMeta = ron::from_str(text)?;
+        let texture = raw.texture.unwrap_or_else(|| TextureImportSettings::for_importer(raw.importer));
+        Ok(Self {
+            schema_version: raw.schema_version,
+            guid: raw.guid,
+            importer: raw.importer,
+            texture,
+            sprite: raw.sprite,
+            audio: raw.audio,
+            font: raw.font,
+            prefab_canvas: raw.prefab_canvas,
+            mesh: raw.mesh,
+        })
     }
 
     /// Publish a new asset and its metadata without replacing either existing file.
@@ -420,6 +440,14 @@ pub struct AssetDatabase {
     path_to_meta: HashMap<String, AssetMeta>,
 }
 
+fn normalize_rel_path(rel_path: &str) -> std::borrow::Cow<'_, str> {
+    if rel_path.contains('\\') {
+        std::borrow::Cow::Owned(rel_path.replace('\\', "/"))
+    } else {
+        std::borrow::Cow::Borrowed(rel_path)
+    }
+}
+
 impl AssetDatabase {
     pub fn new() -> Self {
         Self::default()
@@ -427,7 +455,17 @@ impl AssetDatabase {
 
     pub fn register(&mut self, rel_path: impl Into<String>, meta: AssetMeta) {
         let rel = rel_path.into().replace('\\', "/");
-        self.guid_to_path.insert(meta.guid, rel.clone());
+        if let Some(old_meta) = self.path_to_meta.remove(&rel)
+            && old_meta.guid != meta.guid
+            && self.guid_to_path.get(&old_meta.guid).map(String::as_str) == Some(rel.as_str())
+        {
+            self.guid_to_path.remove(&old_meta.guid);
+        }
+        if let Some(old_path) = self.guid_to_path.insert(meta.guid, rel.clone())
+            && old_path != rel
+        {
+            self.path_to_meta.remove(&old_path);
+        }
         self.path_to_meta.insert(rel, meta);
     }
 
@@ -436,11 +474,12 @@ impl AssetDatabase {
     }
 
     pub fn meta_of(&self, rel_path: &str) -> Option<&AssetMeta> {
-        self.path_to_meta.get(rel_path)
+        let key = normalize_rel_path(rel_path);
+        self.path_to_meta.get(key.as_ref())
     }
 
     pub fn guid_of(&self, rel_path: &str) -> Option<AssetGuid> {
-        self.path_to_meta.get(rel_path).map(|m| m.guid)
+        self.meta_of(rel_path).map(|m| m.guid)
     }
 
     pub fn len(&self) -> usize {
@@ -522,5 +561,43 @@ mod tests {
         for model in ["a.glb", "b.GLTF", "c.obj", "d.FBX"] {
             assert_eq!(expected_importer(Path::new(model)), Some(ImporterKind::GltfMesh), "{model}");
         }
+    }
+
+    #[test]
+    fn asset_database_normalizes_backslashes_and_cleans_stale_inverse_mappings() {
+        let mut db = AssetDatabase::new();
+        let meta_a = AssetMeta::for_path("assets/tex/a.png", ImporterKind::TextureColor);
+        let meta_b = AssetMeta::for_path("assets/tex/b.png", ImporterKind::TextureColor);
+        let guid_a = meta_a.guid;
+        let guid_b = meta_b.guid;
+
+        db.register(r"assets\tex\a.png", meta_a.clone());
+        assert_eq!(db.guid_of("assets/tex/a.png"), Some(guid_a));
+        assert_eq!(db.guid_of(r"assets\tex\a.png"), Some(guid_a));
+        assert_eq!(db.meta_of(r"assets\tex\a.png").unwrap().guid, guid_a);
+        assert_eq!(db.path_of(guid_a), Some("assets/tex/a.png"));
+
+        // Re-registering an existing GUID under a new path removes the old path mapping.
+        db.register(r"assets\tex\moved.png", meta_a.clone());
+        assert_eq!(db.len(), 1);
+        assert_eq!(db.path_of(guid_a), Some("assets/tex/moved.png"));
+        assert!(db.meta_of("assets/tex/a.png").is_none());
+        assert_eq!(db.guid_of(r"assets\tex\moved.png"), Some(guid_a));
+
+        // Re-registering an existing path with a new GUID removes the old GUID mapping.
+        db.register("assets/tex/moved.png", meta_b.clone());
+        assert_eq!(db.len(), 1);
+        assert_eq!(db.guid_of("assets/tex/moved.png"), Some(guid_b));
+        assert_eq!(db.path_of(guid_b), Some("assets/tex/moved.png"));
+        assert!(db.path_of(guid_a).is_none());
+
+        // Cross collision between two distinct entries keeps both maps strictly bijective.
+        db.register("assets/tex/other.png", meta_a);
+        assert_eq!(db.len(), 2);
+        db.register("assets/tex/moved.png", AssetMeta { guid: guid_a, ..meta_b });
+        assert_eq!(db.len(), 1);
+        assert_eq!(db.path_of(guid_a), Some("assets/tex/moved.png"));
+        assert!(db.path_of(guid_b).is_none());
+        assert!(db.meta_of("assets/tex/other.png").is_none());
     }
 }

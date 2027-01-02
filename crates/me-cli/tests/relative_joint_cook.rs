@@ -20,7 +20,9 @@ fn relative_joint_production_build_keeps_committed_offsets_and_legacy_absence() 
     let package = stage.path().join("package");
     fs::create_dir_all(project.join("assets/scenes")).unwrap();
     fs::create_dir_all(project.join("assets/prefabs")).unwrap();
-    fs::write(project.join(LEGACY), include_bytes!("../../me-scene/tests/fixtures/relative-joint-rj08-v69.mscene.ron")).unwrap();
+    let legacy_text = include_str!("../../me-scene/tests/fixtures/relative-joint-rj08-v69.mscene.ron")
+        .replacen("schema_version: 69", &format!("schema_version: {SCENE_SCHEMA_VERSION}"), 1);
+    fs::write(project.join(LEGACY), legacy_text).unwrap();
     let legacy_meta = AssetMeta::for_path(LEGACY, ImporterKind::Scene);
     legacy_meta.write(&project.join(LEGACY)).unwrap();
 

@@ -1,5 +1,5 @@
 use super::{decode_scene_bin, encode_scene_bin, read_binary_scene_preview};
-use crate::{MeshTextureRef, MeshTextureRefs, format::{SCENE_SCHEMA_VERSION, capture_scene_snapshot, decode_scene_ron, restore_scene_snapshot}};
+use crate::{MeshTextureRef, MeshTextureRefs, format::{capture_scene_snapshot, decode_scene_ron, restore_scene_snapshot}};
 use me_base::AssetGuid;
 use me_ecs::{LocalTransform, World};
 use me_render::{MeshRenderer, pbr_pipeline::MODEL_SOURCE_ALBEDO};
@@ -56,16 +56,4 @@ fn mesh_textures_require_a_mesh_on_capture_and_restore() {
     snapshot.entities[0].mesh_textures = Some(refs);
     let restored = restore_scene_snapshot(&mut world, &snapshot)[&entity.to_bits()];
     assert!(world.get::<MeshTextureRefs>(restored).is_none());
-}
-
-#[test]
-#[ignore = "set ME_MSCENE88_PROBE to a scene saved by the v88 writer"]
-fn mesh_textures_load_original_mscene88_probe() {
-    let path = std::env::var_os("ME_MSCENE88_PROBE").expect("ME_MSCENE88_PROBE must name a v88 scene");
-    let bytes = std::fs::read(path).unwrap();
-    assert!(bytes.starts_with(b"MSCENE88"));
-    let loaded = decode_scene_bin(&bytes).unwrap();
-    assert_eq!(loaded.schema_version, SCENE_SCHEMA_VERSION);
-    assert!(loaded.entities.iter().all(|row| row.mesh_textures.is_none()));
-    assert_eq!(decode_scene_bin(&encode_scene_bin(&loaded).unwrap()).unwrap(), loaded);
 }
