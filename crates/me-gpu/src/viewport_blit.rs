@@ -1,7 +1,7 @@
 //! Zero-copy GPU viewport texture blitter compositing 3D `RenderTarget`s directly into
 //! arbitrary pixel rects on the Swapchain with ZERO CPU pixel readback.
 
-use crate::GpuDevice;
+use crate::{GpuDevice, LruCache};
 use bytemuck::{Pod, Zeroable};
 use std::sync::Arc;
 
@@ -75,8 +75,8 @@ pub struct ViewportBlitRenderer {
     uniform_buf: wgpu::Buffer,
     sampler: Arc<wgpu::Sampler>,
     min_extent: f32,
-    bg_cache: std::sync::Mutex<Vec<(wgpu::TextureView, wgpu::BindGroup)>>,
-    extra_slots: Vec<(wgpu::Buffer, Vec<(wgpu::TextureView, wgpu::BindGroup)>)>,
+    bg_cache: std::sync::Mutex<LruCache<wgpu::TextureView, wgpu::BindGroup>>,
+    extra_slots: Vec<(wgpu::Buffer, LruCache<wgpu::TextureView, wgpu::BindGroup>)>,
     next_slot: usize,
 }
 
@@ -112,7 +112,7 @@ impl ViewportBlitRenderer {
             uniform_buf: Self::uniform_buffer(gpu),
             sampler: Arc::clone(&self.sampler),
             min_extent: self.min_extent,
-            bg_cache: std::sync::Mutex::new(Vec::new()),
+            bg_cache: std::sync::Mutex::new(LruCache::new(BLIT_BG_CACHE_CAP)),
             extra_slots: Vec::new(),
             next_slot: 0,
         }
@@ -204,7 +204,7 @@ impl ViewportBlitRenderer {
             uniform_buf: Self::uniform_buffer(gpu),
             sampler,
             min_extent: if filter == wgpu::FilterMode::Nearest { 1.0 } else { 2.0 },
-            bg_cache: std::sync::Mutex::new(Vec::new()),
+            bg_cache: std::sync::Mutex::new(LruCache::new(BLIT_BG_CACHE_CAP)),
             extra_slots: Vec::new(),
             next_slot: 0,
         }
@@ -215,38 +215,35 @@ impl ViewportBlitRenderer {
         bgl: &wgpu::BindGroupLayout,
         sampler: &wgpu::Sampler,
         uniform_buf: &wgpu::Buffer,
-        cache: &mut Vec<(wgpu::TextureView, wgpu::BindGroup)>,
+        cache: &mut LruCache<wgpu::TextureView, wgpu::BindGroup>,
         src_view: &wgpu::TextureView,
     ) -> wgpu::BindGroup {
-        if let Some(pos) = cache.iter().position(|(view, _)| view == src_view) {
-            let entry = cache.remove(pos);
-            let bg = entry.1.clone();
-            cache.push(entry);
-            return bg;
-        }
-        let bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("me-gpu-viewport-blit-bg"),
-            layout: bgl,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: uniform_buf.as_entire_binding(),
+        cache
+            .get_or_insert_by(
+                |view| view == src_view,
+                || {
+                    let bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("me-gpu-viewport-blit-bg"),
+                        layout: bgl,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: uniform_buf.as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: wgpu::BindingResource::TextureView(src_view),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 2,
+                                resource: wgpu::BindingResource::Sampler(sampler),
+                            },
+                        ],
+                    });
+                    (src_view.clone(), bg)
                 },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(src_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::Sampler(sampler),
-                },
-            ],
-        });
-        if cache.len() >= BLIT_BG_CACHE_CAP {
-            cache.remove(0);
-        }
-        cache.push((src_view.clone(), bg.clone()));
-        bg
+            )
+            .clone()
     }
 
     fn source_bind_group(&self, gpu: &GpuDevice, src_view: &wgpu::TextureView) -> wgpu::BindGroup {
@@ -311,7 +308,7 @@ impl ViewportBlitRenderer {
             let extra_idx = slot - 1;
             while self.extra_slots.len() <= extra_idx {
                 self.extra_slots
-                    .push((Self::uniform_buffer(gpu), Vec::new()));
+                    .push((Self::uniform_buffer(gpu), LruCache::new(BLIT_BG_CACHE_CAP)));
             }
             let (buf, cache) = &mut self.extra_slots[extra_idx];
             gpu.queue

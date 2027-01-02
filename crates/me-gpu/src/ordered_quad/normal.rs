@@ -2,7 +2,7 @@
 
 use super::{OrderedQuad, QuadFilter, QuadMaterial};
 use crate::lightmap_2d::MAX_DIRECTIONAL_SLICES;
-use crate::{BindlessTextureTable, GpuDevice, LightMap2D};
+use crate::{BindlessTextureTable, GpuDevice, LightMap2D, LruCache};
 use bytemuck::{Pod, Zeroable};
 use me_base::{Mat4, Vec3};
 use wgpu::util::DeviceExt;
@@ -121,11 +121,20 @@ impl FrameUploadBank {
     }
 }
 
-#[derive(Default)]
 pub(super) struct DynamicQuadPool {
     banks: [FrameUploadBank; FRAME_BANKS],
-    glyph_bgs: Vec<([wgpu::TextureView; 4], wgpu::BindGroup)>,
+    glyph_bgs: LruCache<[wgpu::TextureView; 4], wgpu::BindGroup>,
     pub(super) scratch: super::stream::StreamScratch,
+}
+
+impl Default for DynamicQuadPool {
+    fn default() -> Self {
+        Self {
+            banks: Default::default(),
+            glyph_bgs: LruCache::new(MAX_GLYPH_BG_CACHE),
+            scratch: Default::default(),
+        }
+    }
 }
 
 impl DynamicQuadPool {
@@ -165,26 +174,23 @@ impl DynamicQuadPool {
     }
 
     pub(super) fn glyph_bind_group(&mut self, gpu: &GpuDevice, layout: &wgpu::BindGroupLayout, views: [&wgpu::TextureView; 4]) -> wgpu::BindGroup {
-        if let Some(pos) = self.glyph_bgs.iter().position(|(cached, _)| cached.iter().zip(views).all(|(a, b)| a == b)) {
-            let entry = self.glyph_bgs.remove(pos);
-            let bg = entry.1.clone();
-            self.glyph_bgs.push(entry);
-            return bg;
-        }
-        let bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("me-gpu-ordered-quad-glyphs"), layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(views[0]) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(views[1]) },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(views[2]) },
-                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(views[3]) },
-            ],
-        });
-        if self.glyph_bgs.len() >= MAX_GLYPH_BG_CACHE {
-            self.glyph_bgs.remove(0);
-        }
-        self.glyph_bgs.push((views.map(Clone::clone), bg.clone()));
-        bg
+        self.glyph_bgs
+            .get_or_insert_by(
+                |cached| cached.iter().zip(views).all(|(a, b)| a == b),
+                || {
+                    let bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("me-gpu-ordered-quad-glyphs"), layout,
+                        entries: &[
+                            wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(views[0]) },
+                            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(views[1]) },
+                            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(views[2]) },
+                            wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(views[3]) },
+                        ],
+                    });
+                    (views.map(Clone::clone), bg)
+                },
+            )
+            .clone()
     }
 
     pub(super) fn upload_instances(&mut self, gpu: &GpuDevice, bytes: &[u8]) -> (wgpu::Buffer, std::ops::Range<u64>) {

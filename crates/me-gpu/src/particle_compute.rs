@@ -305,7 +305,7 @@ impl ParticleGpuSession {
             inputs.push(descriptor, slot.capacity);
             inputs.correct(correction);
         }
-        let dispatch = pool.step(&self.gpu.device, encoder, &pipelines, &inputs, timestamps)?;
+        let dispatch = pool.step(&self.gpu.device, &self.gpu.queue, encoder, &pipelines, &inputs, timestamps)?;
         self.texture_table = None;
         self.frame = self.frame.wrapping_add(1);
         self.timestamp = Some(crate::time::Instant::now());
@@ -334,8 +334,8 @@ impl ParticleGpuSession {
             pages[index] = page;
         }
         let pipelines = self.pipelines()?;
-        let pool = self.pool.as_ref().unwrap();
-        let dispatch = pool.build(&self.gpu.device, encoder, &pipelines, &inputs, timestamps)?;
+        let pool = self.pool.as_mut().unwrap();
+        let dispatch = pool.build(&self.gpu.device, &self.gpu.queue, encoder, &pipelines, &inputs, timestamps)?;
         for (slot, page) in self.slots.iter_mut().zip(pages) {
             if let Some(slot) = slot { slot.page = page; }
         }

@@ -130,6 +130,97 @@ fn lifetime_random(seed: u32, ordinal: u64) -> f64 {
     f64::from(((w >> 22) ^ w) >> 8) / 16_777_216.0
 }
 
+const UPLOAD_RING_SLOTS: usize = 16;
+const MIN_UPLOAD_SLOT_BYTES: u64 = 4096;
+
+struct UploadRing {
+    slots: [Option<(wgpu::Buffer, u64)>; UPLOAD_RING_SLOTS],
+    scratch: Vec<u8>,
+    cursor: usize,
+    epoch: u64,
+}
+
+impl Default for UploadRing {
+    fn default() -> Self {
+        Self {
+            slots: std::array::from_fn(|_| None),
+            scratch: Vec::new(),
+            cursor: 0,
+            epoch: u64::MAX,
+        }
+    }
+}
+
+impl UploadRing {
+    fn upload(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        dst: &wgpu::Buffer,
+        input: &Input,
+    ) {
+        let epoch = crate::device::current_submit_epoch();
+        if self.epoch != epoch {
+            self.epoch = epoch;
+            self.cursor = 0;
+        }
+
+        // Reuse persistent CPU scratch across steps to avoid per-step Vec allocations.
+        self.scratch.clear();
+        let total = 16
+            + input.descriptors.len() * size_of::<Descriptor>()
+            + input.corrections.iter().map(|(_, data)| data.len() * 4).sum::<usize>();
+        if self.scratch.capacity() < total {
+            self.scratch.reserve(total - self.scratch.capacity());
+        }
+        self.scratch.extend_from_slice(bytemuck::bytes_of(&input.header));
+        self.scratch.extend_from_slice(bytemuck::cast_slice(&input.descriptors));
+        let descriptors_end = self.scratch.len() as u64;
+        for (_, values) in &input.corrections {
+            self.scratch.extend_from_slice(bytemuck::cast_slice(values));
+        }
+        let required = (self.scratch.len() as u64).max(4);
+        debug_assert_eq!(required % 4, 0);
+
+        // Distinct ring slots preserve command order when multiple fixed steps share one encoder.
+        // Never wrap and overwrite an earlier slot already encoded in this submit epoch.
+        let slot_idx = self.cursor;
+        self.cursor = self.cursor.saturating_add(1);
+        let one_shot;
+        let upload = if slot_idx < UPLOAD_RING_SLOTS {
+            let needs_alloc = self.slots[slot_idx].as_ref().is_none_or(|(_, cap)| *cap < required);
+            if needs_alloc {
+                let size = required.max(MIN_UPLOAD_SLOT_BYTES).next_power_of_two();
+                let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("particle step upload ring"),
+                    size,
+                    usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                self.slots[slot_idx] = Some((buffer, size));
+            }
+            &self.slots[slot_idx].as_ref().expect("upload ring slot").0
+        } else {
+            one_shot = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("particle step upload overflow"),
+                size: required,
+                usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            &one_shot
+        };
+        queue.write_buffer(upload, 0, &self.scratch);
+        encoder.copy_buffer_to_buffer(upload, 0, dst, 0, descriptors_end);
+        let mut cursor = descriptors_end;
+        for (base, values) in &input.corrections {
+            let bytes = values.len() as u64 * 4;
+            encoder.copy_buffer_to_buffer(upload, cursor, dst, INPUT_HEADER_BYTES + u64::from(*base) * 4, bytes);
+            cursor += bytes;
+        }
+    }
+}
+
 pub(super) struct Input {
     header: [u32; 4],
     descriptors: Vec<Descriptor>,
@@ -149,30 +240,6 @@ impl Input {
     }
 
     pub fn correct(&mut self, correction: Option<(u32, Vec<u32>)>) { self.corrections.extend(correction); }
-
-    fn upload(&self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, dst: &wgpu::Buffer) -> Result<(), ParticleGpuInputError> {
-        let mut data = Vec::with_capacity(16 + self.descriptors.len() * size_of::<Descriptor>() + self.corrections.iter().map(|(_, data)| data.len() * 4).sum::<usize>());
-        data.extend_from_slice(bytemuck::bytes_of(&self.header));
-        data.extend_from_slice(bytemuck::cast_slice(&self.descriptors));
-        let descriptors_end = data.len() as u64;
-        for (_, values) in &self.corrections { data.extend_from_slice(bytemuck::cast_slice(values)); }
-        // A per-step upload preserves command order when several fixed steps share an encoder.
-        let oom = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-        let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
-        let upload = device.create_buffer(&wgpu::BufferDescriptor { label: Some("particle step upload"), size: data.len() as u64,
-            usage: wgpu::BufferUsages::COPY_SRC, mapped_at_creation: true });
-        super::pipeline::resolve_scopes([internal.pop(), oom.pop()]).map_err(ParticleGpuInputError::UploadUnavailable)?;
-        upload.slice(..).get_mapped_range_mut().map_err(|e| ParticleGpuInputError::UploadUnavailable(e.to_string()))?.copy_from_slice(&data);
-        upload.unmap();
-        encoder.copy_buffer_to_buffer(&upload, 0, dst, 0, descriptors_end);
-        let mut cursor = descriptors_end;
-        for (base, values) in &self.corrections {
-            let bytes = values.len() as u64 * 4;
-            encoder.copy_buffer_to_buffer(&upload, cursor, dst, INPUT_HEADER_BYTES + u64::from(*base) * 4, bytes);
-            cursor += bytes;
-        }
-        Ok(())
-    }
 }
 
 pub(super) struct Pool {
@@ -184,6 +251,7 @@ pub(super) struct Pool {
     pub staging: [wgpu::Buffer; 3],
     states: [wgpu::Buffer; 2],
     input: wgpu::Buffer,
+    upload_ring: UploadRing,
     groups: [wgpu::BindGroup; 2],
     ping: usize,
     has_simulated: bool,
@@ -218,7 +286,7 @@ impl Pool {
             device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("particle ping/pong bindings"), layout: &pipelines.layout, entries: &entries })
         });
         super::pipeline::resolve_scopes([internal.pop(), oom.pop(), validation.pop()])?;
-        Ok(Self { capacity, bytes, first_instance: support.indirect_first_instance, instances, work, staging, states, input, groups, ping: 0, has_simulated: false })
+        Ok(Self { capacity, bytes, first_instance: support.indirect_first_instance, instances, work, staging, states, input, upload_ring: UploadRing::default(), groups, ping: 0, has_simulated: false })
     }
 
     pub fn migrate(&mut self, encoder: &mut wgpu::CommandEncoder, old: Option<&Self>, slots: &mut [Option<Box<Slot>>]) -> u32 {
@@ -243,8 +311,8 @@ impl Pool {
         encoder.clear_buffer(&self.work, STATS_OFFSET + slot as u64 * 48, Some(48));
     }
 
-    pub fn step(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, p: &Pipelines, input: &Input, timestamps: ParticleGpuStepTimestamps<'_>) -> Result<ParticleGpuDispatch, ParticleGpuInputError> {
-        input.upload(device, encoder, &self.input)?;
+    pub fn step(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, p: &Pipelines, input: &Input, timestamps: ParticleGpuStepTimestamps<'_>) -> Result<ParticleGpuDispatch, ParticleGpuInputError> {
+        self.upload_ring.upload(device, queue, encoder, &self.input, input);
         let mut receipt = ParticleGpuDispatch::default();
         let blocks = grid(input.header[1]);
         let emitters = (input.header[0], 1);
@@ -256,8 +324,8 @@ impl Pool {
         Ok(receipt)
     }
 
-    pub fn build(&self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, p: &Pipelines, input: &Input, timestamps: Option<wgpu::ComputePassTimestampWrites<'_>>) -> Result<ParticleGpuDispatch, ParticleGpuInputError> {
-        input.upload(device, encoder, &self.input)?;
+    pub fn build(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, p: &Pipelines, input: &Input, timestamps: Option<wgpu::ComputePassTimestampWrites<'_>>) -> Result<ParticleGpuDispatch, ParticleGpuInputError> {
+        self.upload_ring.upload(device, queue, encoder, &self.input, input);
         let mut receipt = ParticleGpuDispatch::default();
         let blocks = grid(input.header[1]);
         let emitters = (input.header[0], 1);
@@ -292,4 +360,66 @@ pub(super) fn free_range(slots: &[Option<Box<Slot>>], tier: u32, capacity: u32) 
         base = next + size;
     }
     (tier - base >= capacity).then_some(base)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn upload_ring_overflow_within_single_epoch_preserves_all_uploads() {
+        let Ok(gpu) = GpuDevice::new_headless(crate::GpuDeviceConfig::default()) else {
+            eprintln!("upload ring overflow test skipped: headless adapter unavailable");
+            return;
+        };
+        const COUNT: usize = UPLOAD_RING_SLOTS + 4;
+        let mut ring = UploadRing::default();
+        let dsts: Vec<wgpu::Buffer> = (0..COUNT)
+            .map(|_| {
+                gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("upload ring test dst"),
+                    size: 16,
+                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
+                    mapped_at_creation: false,
+                })
+            })
+            .collect();
+        let readback = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("upload ring test readback"),
+            size: (COUNT * 16) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        for (i, dst) in dsts.iter().enumerate() {
+            let v = i as u32;
+            let input = Input::new(v, v.wrapping_mul(37).wrapping_add(11));
+            ring.upload(&gpu.device, &gpu.queue, &mut encoder, dst, &input);
+            encoder.copy_buffer_to_buffer(dst, 0, &readback, (i * 16) as u64, 16);
+        }
+        assert_eq!(ring.cursor, COUNT);
+        let _submission = crate::device::submit_render_commands(&gpu.queue, [encoder.finish()]);
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        readback.slice(..).map_async(wgpu::MapMode::Read, move |res| {
+            let _ = tx.send(res);
+        });
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).expect("poll readback");
+        rx.recv().expect("map channel").expect("map ok");
+        {
+            let mapped = readback.slice(..).get_mapped_range().expect("mapped range");
+            let words: &[[u32; 4]] = bytemuck::cast_slice(&mapped);
+            for (i, word) in words.iter().enumerate() {
+                let v = i as u32;
+                assert_eq!(*word, [0, 0, v, v.wrapping_mul(37).wrapping_add(11)], "upload {i} corrupted");
+            }
+        }
+        readback.unmap();
+
+        // After submit advances the epoch, the cursor resets to 0 and reuses slot 0.
+        let mut next_encoder = gpu.device.create_command_encoder(&Default::default());
+        ring.upload(&gpu.device, &gpu.queue, &mut next_encoder, &dsts[0], &Input::new(99, 123));
+        assert_eq!(ring.cursor, 1);
+    }
 }

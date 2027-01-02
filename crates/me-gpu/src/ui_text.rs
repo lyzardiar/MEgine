@@ -1,6 +1,6 @@
 //! Instanced GPU text quad renderer sampling `me_gpu::GlyphAtlas` directly on top of `SdfUiRenderer`.
 
-use crate::{GlyphAtlas, GpuDevice};
+use crate::{GlyphAtlas, GpuDevice, LruCache};
 use bytemuck::{Pod, Zeroable};
 use std::sync::Arc;
 
@@ -94,7 +94,7 @@ pub struct UiTextRenderer {
     sampler: Arc<wgpu::Sampler>,
     instance_buf: wgpu::Buffer,
     max_instances: usize,
-    bg_cache: std::sync::Mutex<Vec<((u64, u64), wgpu::TextureView, wgpu::BindGroup)>>,
+    bg_cache: std::sync::Mutex<LruCache<((u64, u64), wgpu::TextureView), wgpu::BindGroup>>,
 }
 
 impl UiTextRenderer {
@@ -193,7 +193,7 @@ impl UiTextRenderer {
             sampler,
             instance_buf,
             max_instances: cap,
-            bg_cache: std::sync::Mutex::new(Vec::new()),
+            bg_cache: std::sync::Mutex::new(LruCache::new(ATLAS_BG_CACHE_CAP)),
         }
     }
 
@@ -208,7 +208,7 @@ impl UiTextRenderer {
             sampler: Arc::clone(&self.sampler),
             instance_buf,
             max_instances: self.max_instances,
-            bg_cache: std::sync::Mutex::new(Vec::new()),
+            bg_cache: std::sync::Mutex::new(LruCache::new(ATLAS_BG_CACHE_CAP)),
         }
     }
 
@@ -231,35 +231,32 @@ impl UiTextRenderer {
     fn atlas_bind_group(&self, gpu: &GpuDevice, atlas: &GlyphAtlas) -> wgpu::BindGroup {
         let stamp = atlas.cache_stamp();
         let mut cache = self.bg_cache.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(pos) = cache.iter().position(|(s, v, _)| *s == stamp && *v == atlas.view) {
-            let entry = cache.remove(pos);
-            let bg = entry.2.clone();
-            cache.push(entry);
-            return bg;
-        }
-        let bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("me-gpu-ui-text-bg"),
-            layout: &self.bind_group_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: self.uniform_buf.as_entire_binding(),
+        cache
+            .get_or_insert_by(
+                |(s, v)| *s == stamp && *v == atlas.view,
+                || {
+                    let bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("me-gpu-ui-text-bg"),
+                        layout: &self.bind_group_layout,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: self.uniform_buf.as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: wgpu::BindingResource::TextureView(&atlas.view),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 2,
+                                resource: wgpu::BindingResource::Sampler(&self.sampler),
+                            },
+                        ],
+                    });
+                    ((stamp, atlas.view.clone()), bg)
                 },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&atlas.view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::Sampler(&self.sampler),
-                },
-            ],
-        });
-        if cache.len() >= ATLAS_BG_CACHE_CAP {
-            cache.remove(0);
-        }
-        cache.push((stamp, atlas.view.clone(), bg.clone()));
-        bg
+            )
+            .clone()
     }
 
     fn prepare_shared(

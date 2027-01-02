@@ -11,6 +11,7 @@ mod draw_truncate;
 pub mod glyph_atlas;
 pub mod graph;
 mod lightmap_2d;
+pub mod lru;
 mod ordered_quad;
 pub mod particle_compute;
 pub mod particle_compute_3d;
@@ -31,11 +32,13 @@ pub use draw_truncate::{DrawTruncateCursor, OrderedDrawInfo, OrderedDrawObserver
 pub use glyph_atlas::{GlyphAtlas, GlyphRegion};
 pub use lightmap_2d::{LIGHTMAP_2D_FORMAT, LIGHTMAP_2D_PASS, LightMap2D, LightMap2DDirectionalFrame, LightMap2DDirectionalPoint, LightMap2DDirectionalSlice, LightMap2DEvent, LightMap2DEventKind, LightMap2DFrame, LightMap2DFrameExt, LightMap2DFreeform, LightMap2DFreeformVertex, LightMap2DObserver, LightMap2DPassInfo, LightMap2DPoint, LightMap2DRenderer, LightMap2DShadow, LightMap2DSlice, LightMap2DSliceExt, LightMap2DSoftVertex};
 pub use graph::{
-    CompiledGraph, GraphCullReason, GraphDependencyEdge, GraphEdgeKind, GraphError, GraphInspection,
-    GraphNodeId, GraphNodeRecord, GraphNodeStatus, GraphResourceDescRecord, GraphResourceId, GraphResourceKind,
-    GraphResourceRecord, PassAccess, RenderGraph, RenderNode, RenderPassContext, ResourceDesc, SlotOccupantSpan,
+    CompiledGraph, CompiledGraphCache, GraphCompileScratch, GraphCullReason, GraphDependencyEdge,
+    GraphEdgeKind, GraphError, GraphInspection, GraphNodeId, GraphNodeRecord, GraphNodeStatus,
+    GraphResourceDescRecord, GraphResourceId, GraphResourceKind, GraphResourceRecord, PassAccess,
+    RenderGraph, RenderNode, RenderPassContext, ResourceDesc, SlotOccupantSpan,
     TransientSlotRecord, TransientTexturePool, UnusedResourceReason,
 };
+pub use lru::LruCache;
 pub use particle_compute::OrderedParticleIndirect;
 pub use ordered_quad::{needs_srgb_encoding, OrderedPassTrace, OrderedPrimitive, OrderedPrimitivePass, OrderedQuad, OrderedQuadBuffer, OrderedQuadDraw, OrderedQuadPass, OrderedQuadRenderer, OrderedQuadSpace, OrderedQuadStats, OrderedQuadStreamPass, QuadBlend, QuadFilter, QuadNormal, SdfGlyphParams};
 pub use ordered_quad::{CanvasEffect, CanvasEffectSource, CanvasEffectStats, MAX_CANVAS_EFFECT_BYTES, MAX_CANVAS_EFFECT_SAMPLES};

@@ -2,7 +2,7 @@
 
 use super::{CanvasMask, CanvasStencilState, OrderedQuadRenderer, OrderedQuadStats, SharedBindings, draw_instances};
 use crate::projected_quad::ProjectedTriangleInstance;
-use crate::{BindlessTextureTable, CanvasSoftClip, GpuDevice, OrderedDrawObserver, ProjectedQuad, wgpu};
+use crate::{BindlessTextureTable, CanvasSoftClip, GpuDevice, LruCache, OrderedDrawObserver, ProjectedQuad, wgpu};
 use bytemuck::{Pod, Zeroable};
 
 #[repr(C)]
@@ -32,32 +32,29 @@ struct SoftClipSlot {
     height: u32,
     texture: wgpu::Texture,
     view: wgpu::TextureView,
-    bind_groups: Vec<(wgpu::Buffer, wgpu::BindGroup)>,
+    bind_groups: LruCache<wgpu::Buffer, wgpu::BindGroup>,
 }
 
 impl SoftClipSlot {
     fn capacity(&self) -> u64 { u64::from(self.width) * u64::from(self.height) }
 
     fn bind_group(&mut self, gpu: &GpuDevice, layout: &wgpu::BindGroupLayout, uniform: &wgpu::Buffer) -> wgpu::BindGroup {
-        if let Some(pos) = self.bind_groups.iter().position(|(buf, _)| buf == uniform) {
-            let entry = self.bind_groups.remove(pos);
-            let bg = entry.1.clone();
-            self.bind_groups.push(entry);
-            return bg;
-        }
-        let bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("me-gpu-canvas-soft-clips"),
-            layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&self.view) },
-            ],
-        });
-        if self.bind_groups.len() >= MAX_UNIFORM_BIND_GROUPS {
-            self.bind_groups.remove(0);
-        }
-        self.bind_groups.push((uniform.clone(), bg.clone()));
-        bg
+        self.bind_groups
+            .get_or_insert_by(
+                |buf| buf == uniform,
+                || {
+                    let bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("me-gpu-canvas-soft-clips"),
+                        layout,
+                        entries: &[
+                            wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() },
+                            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&self.view) },
+                        ],
+                    });
+                    (uniform.clone(), bg)
+                },
+            )
+            .clone()
     }
 }
 
@@ -108,7 +105,7 @@ impl SoftClipPool {
             view_formats: &[],
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        SoftClipSlot { width, height, texture, view, bind_groups: Vec::new() }
+        SoftClipSlot { width, height, texture, view, bind_groups: LruCache::new(MAX_UNIFORM_BIND_GROUPS) }
     }
 
     fn upload(
