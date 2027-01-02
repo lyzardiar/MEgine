@@ -520,3 +520,94 @@ fn wave12_sync_vehicle_visual_wheels_by_name_and_capsule_y_fallback() {
     step_xpbd(&mut state, &params, Mat4::IDENTITY, Vec3::ZERO, &[cap], |_, _| None, 1.0 / 60.0);
     assert!(state.positions[0].x > 0.4 && state.positions[0].y.abs() < 1e-4, "got {:?}", state.positions[0]);
 }
+
+#[test]
+fn wave12_vehicle_wheel_visual_cache_isolated_across_worlds() {
+    let make_world = |susp_len: f32| {
+        let mut world = me_ecs::World::new();
+        let vehicle = world.spawn((
+            Vehicle3D::default(),
+            VehicleRuntime3D {
+                speed_mps: 0.0,
+                grounded_wheels: 1,
+                wheels: vec![WheelState3D {
+                    grounded: true,
+                    suspension_length: susp_len,
+                    ..Default::default()
+                }; 4],
+            },
+            LocalTransform::IDENTITY,
+            WorldTransform::IDENTITY,
+        )).id();
+        let wheel = world.spawn((
+            me_ecs::Name::new("Wheel_FL"),
+            ParentEntity(vehicle),
+            LocalTransform::IDENTITY,
+            WorldTransform::IDENTITY,
+        )).id();
+        (world, wheel)
+    };
+    let (mut world_a, wheel_a) = make_world(0.1);
+    let (mut world_b, wheel_b) = make_world(0.4);
+    assert_eq!(wheel_a, wheel_b, "fresh worlds should alias entity IDs to exercise cache isolation");
+    sync_vehicle_visual_wheels(&mut world_a);
+    sync_vehicle_visual_wheels(&mut world_b);
+    let base_y = Vehicle3D::default().wheels[0].connection_point[1];
+    assert!((world_a.get::<LocalTransform>(wheel_a).unwrap().translation[1] - (base_y - 0.1)).abs() < 1e-4);
+    assert!((world_b.get::<LocalTransform>(wheel_b).unwrap().translation[1] - (base_y - 0.4)).abs() < 1e-4);
+}
+
+#[test]
+fn wave12_xpbd_clamps_negative_extents_bounds_checks_and_culls_far_colliders() {
+    let params = XpbdStepParams {
+        substeps: 2,
+        damping: 0.0,
+        gravity_scale: 1.0,
+        wind_velocity: Vec3::new(1.0, 0.0, 0.0),
+        wind_turbulence: 0.2,
+        friction: 0.0,
+        restitution: 0.0,
+        collision_margin: 0.0,
+        ground_plane_y: None,
+        is_cloth: true,
+    };
+    let make_state = || XpbdBodyState {
+        rest_local: vec![Vec3::new(0.0, 0.5, 0.0), Vec3::new(0.5, 0.5, 0.0)],
+        positions: vec![Vec3::new(0.0, 0.5, 0.0), Vec3::new(0.5, 0.5, 0.0)],
+        prev_positions: vec![Vec3::new(0.0, 0.5, 0.0), Vec3::new(0.5, 0.5, 0.0)],
+        velocities: vec![Vec3::ZERO; 2],
+        inv_masses: vec![1.0, 1.0],
+        surface_indices: vec![0, 1, 999], // out-of-range index must not panic
+        distance_constraints: vec![XpbdDistanceConstraint { a: 0, b: 999, rest_len: 1.0, compliance: 0.0 }],
+        volume_constraints: vec![XpbdVolumeConstraint { i0: 0, i1: 1, i2: 999, i3: 1000, rest_volume: 1.0, compliance: 0.0 }],
+        ..Default::default()
+    };
+    let near_bad = ColliderPrimitive3D {
+        entity: me_ecs::Entity::PLACEHOLDER,
+        position: Vec3::new(0.0, 0.5, 0.0),
+        rotation: Quat::IDENTITY,
+        shape: ColliderPrimitiveShape3D::Cuboid { half_extents: [-2.0, -3.0, -4.0] },
+    };
+    let near_ball = ColliderPrimitive3D {
+        entity: me_ecs::Entity::PLACEHOLDER,
+        position: Vec3::new(0.0, 0.0, 0.0),
+        rotation: Quat::IDENTITY,
+        shape: ColliderPrimitiveShape3D::Ball { radius: 0.6 },
+    };
+    let far_collider = ColliderPrimitive3D {
+        entity: me_ecs::Entity::PLACEHOLDER,
+        position: Vec3::new(500.0, 500.0, 500.0),
+        rotation: Quat::IDENTITY,
+        shape: ColliderPrimitiveShape3D::Cuboid { half_extents: [1.0, 1.0, 1.0] },
+    };
+
+    let mut with_far = make_state();
+    step_xpbd(&mut with_far, &params, Mat4::IDENTITY, Vec3::new(0.0, -9.81, 0.0), &[near_bad, near_ball, far_collider], |_, _| None, 1.0 / 60.0);
+    assert_eq!(with_far.active_colliders.len(), 2, "far collider should be culled by broadphase AABB");
+
+    let mut near_only = make_state();
+    step_xpbd(&mut near_only, &params, Mat4::IDENTITY, Vec3::new(0.0, -9.81, 0.0), &[near_bad, near_ball], |_, _| None, 1.0 / 60.0);
+    assert_eq!(with_far.positions, near_only.positions, "AABB culling must match unculled result exactly");
+    assert!(with_far.positions.iter().all(|p| p.is_finite()));
+    assert_eq!(with_far.total_signed_volume(), 0.0);
+}

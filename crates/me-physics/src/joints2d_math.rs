@@ -8,7 +8,6 @@ use crate::{
 };
 use me_base::Vec2;
 use me_ecs::{Entity, LocalTransform, World};
-use std::f32::consts::{PI, TAU};
 
 const MIN_AXIS_LENGTH_SQ: f32 = 1e-12;
 
@@ -85,36 +84,37 @@ fn unscaled_anchor(frame: TransformFrame, position: Vec2) -> Option<[f32; 2]> {
 
 /// Wrap a right-handed relative angle to (-π, π].
 pub fn wrap_joint_angle_2d(angle_rad: f32) -> f32 {
-    let angle = angle_rad % TAU;
-    if angle <= -PI { angle + TAU } else if angle > PI { angle - TAU } else { angle }
+    crate::reflect_macros::wrap_signed_pi(angle_rad)
 }
 
 pub(crate) fn effective_limits(limits: JointAngleLimits2D) -> JointAngleLimits2D {
     let defaults = JointAngleLimits2D::default();
-    let min_angle_deg = finite_or(limits.min_angle_deg, defaults.min_angle_deg);
-    let max_angle_deg = finite_or(limits.max_angle_deg, defaults.max_angle_deg).max(min_angle_deg);
+    let (min_angle_deg, max_angle_deg) = crate::reflect_macros::sanitize_limit_pair(
+        limits.min_angle_deg, limits.max_angle_deg, defaults.min_angle_deg, defaults.max_angle_deg, None,
+    );
     JointAngleLimits2D { min_angle_deg, max_angle_deg }
 }
 
 pub(crate) fn effective_motor(motor: JointMotor2D) -> JointMotor2D {
-    JointMotor2D {
-        target_speed_deg: finite_or(motor.target_speed_deg, 0.0),
-        max_torque: finite_or(motor.max_torque, JointMotor2D::default().max_torque).max(0.0),
-    }
+    let (target_speed_deg, max_torque) = crate::reflect_macros::sanitize_motor_pair(
+        motor.target_speed_deg, motor.max_torque, JointMotor2D::default().max_torque,
+    );
+    JointMotor2D { target_speed_deg, max_torque }
 }
 
 pub(crate) fn effective_linear_limits(limits: JointLinearLimits2D) -> JointLinearLimits2D {
     let defaults = JointLinearLimits2D::default();
-    let min_distance = finite_or(limits.min_distance, defaults.min_distance);
-    let max_distance = finite_or(limits.max_distance, defaults.max_distance).max(min_distance);
+    let (min_distance, max_distance) = crate::reflect_macros::sanitize_limit_pair(
+        limits.min_distance, limits.max_distance, defaults.min_distance, defaults.max_distance, None,
+    );
     JointLinearLimits2D { min_distance, max_distance }
 }
 
 pub(crate) fn effective_linear_motor(motor: JointLinearMotor2D) -> JointLinearMotor2D {
-    JointLinearMotor2D {
-        target_speed: finite_or(motor.target_speed, 0.0),
-        max_force: finite_or(motor.max_force, JointLinearMotor2D::default().max_force).max(0.0),
-    }
+    let (target_speed, max_force) = crate::reflect_macros::sanitize_motor_pair(
+        motor.target_speed, motor.max_force, JointLinearMotor2D::default().max_force,
+    );
+    JointLinearMotor2D { target_speed, max_force }
 }
 
 pub(crate) fn effective_distance_2d(value: f32) -> f32 {
@@ -186,35 +186,27 @@ impl JointSettings {
         }
     }
 
+    fn base_of(
+        kind: JointKind2D, enabled: bool, connected_body: RuntimeBodyBinding, collide_connected: bool,
+        auto_configure_connected_anchor: bool, local_anchor_a: [f32; 2], local_anchor_b: [f32; 2], reference_angle_deg: f32,
+    ) -> Self {
+        Self::plain(kind, FixedJoint2D { enabled, connected_body, collide_connected,
+            auto_configure_connected_anchor, local_anchor_a, local_anchor_b, reference_angle_deg })
+    }
+
     pub fn get(world: &World, owner: Entity, kind: JointKind2D) -> Option<Self> {
         Some(match kind {
             JointKind2D::Fixed => Self::plain(kind, *world.get::<FixedJoint2D>(owner)?),
             JointKind2D::Hinge => {
                 let j = world.get::<HingeJoint2D>(owner)?;
-                let mut s = Self::plain(kind, FixedJoint2D {
-                    enabled: j.enabled,
-                    connected_body: j.connected_body,
-                    collide_connected: j.collide_connected,
-                    auto_configure_connected_anchor: j.auto_configure_connected_anchor,
-                    local_anchor_a: j.local_anchor_a,
-                    local_anchor_b: j.local_anchor_b,
-                    reference_angle_deg: j.reference_angle_deg,
-                });
+                let mut s = Self::base_of(kind, j.enabled, j.connected_body, j.collide_connected, j.auto_configure_connected_anchor, j.local_anchor_a, j.local_anchor_b, j.reference_angle_deg);
                 s.limits = j.use_limits.then_some(j.limits);
                 s.motor = j.use_motor.then_some(j.motor);
                 s
             }
             JointKind2D::Distance => {
                 let j = world.get::<DistanceJoint2D>(owner)?;
-                let mut s = Self::plain(kind, FixedJoint2D {
-                    enabled: j.enabled,
-                    connected_body: j.connected_body,
-                    collide_connected: j.collide_connected,
-                    auto_configure_connected_anchor: j.auto_configure_connected_anchor,
-                    local_anchor_a: j.local_anchor_a,
-                    local_anchor_b: j.local_anchor_b,
-                    reference_angle_deg: 0.0,
-                });
+                let mut s = Self::base_of(kind, j.enabled, j.connected_body, j.collide_connected, j.auto_configure_connected_anchor, j.local_anchor_a, j.local_anchor_b, 0.0);
                 s.auto_configure_distance = j.auto_configure_distance;
                 s.target_distance = Some(j.distance);
                 s.max_distance_only = j.max_distance_only;
@@ -222,35 +214,15 @@ impl JointSettings {
             }
             JointKind2D::Spring => {
                 let j = world.get::<SpringJoint2D>(owner)?;
-                let mut s = Self::plain(kind, FixedJoint2D {
-                    enabled: j.enabled,
-                    connected_body: j.connected_body,
-                    collide_connected: j.collide_connected,
-                    auto_configure_connected_anchor: j.auto_configure_connected_anchor,
-                    local_anchor_a: j.local_anchor_a,
-                    local_anchor_b: j.local_anchor_b,
-                    reference_angle_deg: 0.0,
-                });
+                let mut s = Self::base_of(kind, j.enabled, j.connected_body, j.collide_connected, j.auto_configure_connected_anchor, j.local_anchor_a, j.local_anchor_b, 0.0);
                 s.auto_configure_distance = j.auto_configure_distance;
                 s.target_distance = Some(j.rest_length);
-                s.spring = Some(SpringSettings2D {
-                    stiffness: j.stiffness,
-                    damping: j.damping,
-                    model: j.spring_model,
-                });
+                s.spring = Some(SpringSettings2D { stiffness: j.stiffness, damping: j.damping, model: j.spring_model });
                 s
             }
             JointKind2D::Prismatic => {
                 let j = world.get::<PrismaticJoint2D>(owner)?;
-                let mut s = Self::plain(kind, FixedJoint2D {
-                    enabled: j.enabled,
-                    connected_body: j.connected_body,
-                    collide_connected: j.collide_connected,
-                    auto_configure_connected_anchor: j.auto_configure_connected_anchor,
-                    local_anchor_a: j.local_anchor_a,
-                    local_anchor_b: j.local_anchor_b,
-                    reference_angle_deg: j.reference_angle_deg,
-                });
+                let mut s = Self::base_of(kind, j.enabled, j.connected_body, j.collide_connected, j.auto_configure_connected_anchor, j.local_anchor_a, j.local_anchor_b, j.reference_angle_deg);
                 s.local_axis = j.local_axis;
                 s.linear_limits = j.use_limits.then_some(j.limits);
                 s.linear_motor = j.use_motor.then_some(j.motor);

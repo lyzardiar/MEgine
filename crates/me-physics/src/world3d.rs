@@ -21,11 +21,13 @@ use std::sync::Arc;
 mod character;
 mod friction;
 mod inputs;
+mod sync_fast;
 mod wave12;
 pub use character::move_character_3d;
 use character::Characters3D;
 use friction::FrictionHooks3D;
 use inputs::{PhysicsEntities, PhysicsInputs3D, PhysicsQuery3D};
+use sync_fast::SyncCache3D;
 
 struct BodyBinding3D {
     handle: RigidBodyHandle,
@@ -89,9 +91,7 @@ fn solver_combine(rule: PhysicsCombineRule3D) -> CoefficientCombineRule {
 }
 
 fn refresh_pair_filters(collider: &mut Collider) {
-    let groups = collider.solver_groups();
-    collider.set_solver_groups(if groups == InteractionGroups::none() { InteractionGroups::all() } else { InteractionGroups::none() });
-    collider.set_solver_groups(groups);
+    crate::reflect_macros::refresh_pair_filters!(collider, InteractionGroups);
 }
 
 struct ColliderBinding3D {
@@ -169,8 +169,12 @@ pub struct PhysicsWorld3D {
     pub(crate) ragdolls: crate::ragdoll3d_runtime::RagdollState3D,
     pub(crate) collision_layer_masks: [u32; 32],
     pub(crate) removed_colliders: bool,
+    queries_dirty: bool,
+    queries_full_refresh: bool,
+    dirty_aabb_handles: Vec<ColliderHandle>,
     diagnostics: HashSet<(Entity, Diagnostic)>,
     warned_gravity: bool,
+    sync_cache: SyncCache3D,
     scratch: SyncScratch3D,
 }
 
@@ -204,8 +208,12 @@ impl Default for PhysicsWorld3D {
             ragdolls: Default::default(),
             collision_layer_masks: [u32::MAX; 32],
             removed_colliders: false,
+            queries_dirty: false,
+            queries_full_refresh: false,
+            dirty_aabb_handles: Vec::new(),
             diagnostics: HashSet::new(),
             warned_gravity: false,
+            sync_cache: SyncCache3D::default(),
             scratch: SyncScratch3D::default(),
         }
     }
@@ -247,6 +255,9 @@ impl PhysicsWorld3D {
     /// Drop physics bookkeeping and Rapier handles for entities already removed by a scene boundary sync.
     pub fn forget_scene_entities(&mut self, removed: &HashSet<Entity>) {
         if removed.is_empty() { return; }
+        self.sync_cache.invalidate();
+        self.queries_dirty = true;
+        self.queries_full_refresh = true;
         self.overlaps.remove_entities(removed);
         self.orders.retain(|entity, _| !removed.contains(entity));
         self.characters.remove_entities(removed);
@@ -392,6 +403,19 @@ impl PhysicsWorld3D {
         }
     }
 
+    fn mark_query_aabb_dirty(&mut self, handle: ColliderHandle) {
+        self.queries_dirty = true;
+        if self.queries_full_refresh {
+            return;
+        }
+        if self.dirty_aabb_handles.len() >= self.collider_set.len().max(64) {
+            self.queries_full_refresh = true;
+            self.dirty_aabb_handles.clear();
+            return;
+        }
+        self.dirty_aabb_handles.push(handle);
+    }
+
     fn cleanup_removed_or_inactive_3d(
         &mut self,
         states: &HashMap<Entity, EntityState>,
@@ -407,6 +431,8 @@ impl PhysicsWorld3D {
             self.collider_to_entity.remove(&binding.handle);
             self.collider_set.remove(binding.handle, &mut self.island_manager, &mut self.rigid_body_set, &mut self.soft_body_set, true);
             self.removed_colliders = true;
+            self.queries_dirty = true;
+            self.queries_full_refresh = true;
             changed.insert(entity);
         }
 
@@ -417,9 +443,15 @@ impl PhysicsWorld3D {
         }));
         me_base::sort::sort_unstable_by_key(removed_bodies, |&entity| order_key(&self.orders, entity));
         for &entity in removed_bodies.iter() {
-            if let Some(binding) = self.entity_to_collider.get_mut(&entity) {
+            let detached_handle = if let Some(binding) = self.entity_to_collider.get_mut(&entity) {
                 self.collider_set.set_parent(binding.handle, None, &mut self.rigid_body_set);
                 binding.aabb_dirty = true;
+                Some(binding.handle)
+            } else {
+                None
+            };
+            if let Some(handle) = detached_handle {
+                self.mark_query_aabb_dirty(handle);
             }
             let Some(binding) = self.entity_to_body.remove(&entity) else { continue; };
             self.body_to_entity.remove(&binding.handle);
@@ -496,7 +528,11 @@ impl PhysicsWorld3D {
             if spec.density != previous.density { collider.set_density(spec.density); }
             if reparent || offset_dirty { collider.set_position_wrt_parent(relative); }
             binding.spec = spec.clone();
-            binding.aabb_dirty |= reparent || shape_dirty || offset_dirty;
+            let aabb_dirty = reparent || shape_dirty || offset_dirty;
+            binding.aabb_dirty |= aabb_dirty;
+            if aabb_dirty {
+                self.mark_query_aabb_dirty(handle);
+            }
             if surface_dirty { self.wake_surface_contacts(handle, parent); }
         } else {
             let pose = if parent.is_some() { relative } else { frame.with_offset(spec.offset) };
@@ -509,6 +545,7 @@ impl PhysicsWorld3D {
                 Some(parent) => self.collider_set.insert_with_parent(collider, parent, &mut self.rigid_body_set),
                 None => self.collider_set.insert(collider),
             };
+            self.mark_query_aabb_dirty(handle);
             self.entity_to_collider.insert(entity, ColliderBinding3D { handle, spec: spec.clone(), aabb_dirty: true });
         }
         let handle = self.entity_to_collider[&entity].handle;
@@ -532,6 +569,9 @@ impl PhysicsWorld3D {
         self.apply_settings(*world.resource::<PhysicsSettings3D>());
         let layer_masks = world.get_resource::<PhysicsLayerMatrix>().map_or([u32::MAX; 32], |matrix| matrix.layers_3d);
         self.apply_collision_layer_masks(layer_masks);
+        if self.try_sync_fast_3d(world, dt, transitions) {
+            return;
+        }
         let previous_frames = std::mem::take(&mut self.scratch.frames);
         let mut frames = std::mem::take(&mut self.scratch.previous_frames);
         let mut inputs = std::mem::take(&mut self.scratch.inputs);
@@ -582,12 +622,14 @@ impl PhysicsWorld3D {
         self.scratch.wake = wake;
         self.scratch.removed_colliders = removed_colliders;
         self.scratch.removed_bodies = removed_bodies;
+        self.record_sync_cache_3d(world);
     }
 
     fn push_transform(&mut self, entity: Entity, frame: TransformFrame3D, dt: Option<f32>) -> bool {
         let pose = frame.pose();
         if let Some(binding) = self.entity_to_body.get_mut(&entity) {
             let externally_moved = pose_changed(binding.observed_pose, pose);
+            let mut dirty_handle = None;
             if let Some(dt) = dt && binding.config.kind == BodyKind::KinematicPosition {
                 let body = &self.rigid_body_set[binding.handle];
                 let target = if externally_moved { pose } else { kinematic_target(*body.position(), binding.config, dt) };
@@ -598,38 +640,73 @@ impl PhysicsWorld3D {
                 }
             } else if externally_moved {
                 self.rigid_body_set[binding.handle].set_position(pose, true);
-                if let Some(collider) = self.entity_to_collider.get_mut(&entity) { collider.aabb_dirty = true; }
+                if let Some(collider) = self.entity_to_collider.get_mut(&entity) {
+                    collider.aabb_dirty = true;
+                    dirty_handle = Some(collider.handle);
+                }
             }
             binding.observed_pose = pose;
+            if let Some(handle) = dirty_handle {
+                self.mark_query_aabb_dirty(handle);
+            }
             return externally_moved;
         }
-        if let Some(binding) = self.entity_to_collider.get_mut(&entity) {
+        let dirty_handle = if let Some(binding) = self.entity_to_collider.get_mut(&entity) {
             let pose = frame.with_offset(binding.spec.offset);
             if pose_changed(*self.collider_set[binding.handle].position(), pose) {
                 self.collider_set[binding.handle].set_position(pose);
                 binding.aabb_dirty = true;
-                return true;
+                Some(binding.handle)
+            } else {
+                None
             }
+        } else {
+            None
+        };
+        if let Some(handle) = dirty_handle {
+            self.mark_query_aabb_dirty(handle);
+            return true;
         }
         false
     }
 
     /// Update an independent query world from the author scene, without stepping bodies or publishing events.
     pub fn sync_query_scene(&mut self, world: &mut World) -> bool {
-        let mut query = world.query_filtered::<_, PhysicsEntities>();
+        if self.sync_cache.epoch.world_id.is_some()
+            && self.sync_cache.epoch.world_id != Some(world.id())
+        {
+            self.sync_cache.query = None;
+            self.sync_cache.invalidate();
+        }
+        let mut query = self
+            .sync_cache
+            .query
+            .take()
+            .unwrap_or_else(|| world.query_filtered::<_, PhysicsEntities>());
         self.synchronize(world, &mut query, None, &mut Vec::new());
+        self.sync_cache.query = Some(query);
         self.refresh_queries();
         !self.scratch.changed.is_empty() || !self.scratch.moved.is_empty()
     }
 
     fn refresh_queries(&mut self) {
+        if !self.queries_dirty && self.dirty_aabb_handles.is_empty() {
+            return;
+        }
         let mut handles = std::mem::take(&mut self.scratch.refresh_handles);
         handles.clear();
-        handles.extend(self.collider_to_entity.keys().copied());
+        if !self.queries_full_refresh && self.dirty_aabb_handles.len().saturating_mul(2) <= self.collider_to_entity.len() {
+            handles.extend(self.dirty_aabb_handles.iter().copied());
+        } else {
+            handles.extend(self.collider_to_entity.keys().copied());
+        }
+        self.dirty_aabb_handles.clear();
         me_base::sort::sort_unstable_by_key(&mut handles, |handle| handle.into_raw_parts());
+        handles.dedup();
         for &handle in &handles {
+            let Some(owner) = self.collider_to_entity.get(&handle).copied() else { continue; };
+            let Some(collider) = self.collider_set.get(handle) else { continue; };
             let mut pose_dirty = false;
-            let collider = &self.collider_set[handle];
             if let (Some(parent), Some(relative)) = (collider.parent(), collider.position_wrt_parent()) {
                 let pose = *self.rigid_body_set[parent].position() * *relative;
                 if pose_changed(*collider.position(), pose) {
@@ -637,7 +714,7 @@ impl PhysicsWorld3D {
                     pose_dirty = true;
                 }
             }
-            let entity = self.collider_to_entity[&handle].entity;
+            let entity = owner.entity;
             let dirty = pose_dirty || self.entity_to_collider.get(&entity).is_none_or(|binding| binding.aabb_dirty);
             if dirty {
                 let aabb = self.collider_set[handle].compute_aabb();
@@ -650,10 +727,17 @@ impl PhysicsWorld3D {
             }
         }
         self.scratch.refresh_handles = handles;
+        self.queries_dirty = false;
+        self.queries_full_refresh = false;
     }
 
     fn step_rapier_3d(&mut self, dt: f32, collector: &EventCollector3D) {
-        if self.rigid_body_set.is_empty() && self.collider_set.is_empty() && !self.removed_colliders { return; }
+        if self.rigid_body_set.is_empty() && self.collider_set.is_empty() && !self.removed_colliders {
+            self.dirty_aabb_handles.clear();
+            self.queries_dirty = false;
+            self.queries_full_refresh = false;
+            return;
+        }
         self.integration_parameters.dt = dt;
         let script_forces = self.begin_script_forces(dt);
         let hooks = FrictionHooks3D(&self.collider_to_entity);
@@ -662,6 +746,9 @@ impl PhysicsWorld3D {
             &mut self.multibody_joint_set, &mut self.soft_body_set, &mut self.ccd_solver, &hooks, collector);
         self.end_script_forces(script_forces);
         self.removed_colliders = false;
+        self.dirty_aabb_handles.clear();
+        self.queries_dirty = false;
+        self.queries_full_refresh = false;
     }
 
     fn writeback(&mut self, world: &mut World) {
@@ -745,6 +832,7 @@ pub fn set_physics_settings_3d(world: &mut World, settings: PhysicsSettings3D) {
 /// Clear the simulation and event stream while applying the supplied scene settings.
 /// The host owns the shared fixed-step clock and can synchronize the restored scene afterward.
 pub fn reset_physics_3d(world: &mut World, settings: PhysicsSettings3D) {
+    crate::vehicle3d_solver::clear_vehicle_wheel_visual_cache(world);
     world.insert_resource(PhysicsWorld3D::default());
     world.insert_resource(PhysicsEvents3D::default());
     set_physics_settings_3d(world, settings);
@@ -828,5 +916,69 @@ mod tests {
         assert_eq!(target2.translation, pos);
         assert!(target2.rotation.is_finite());
         assert_eq!(target2.rotation, Quat::IDENTITY);
+    }
+
+    #[test]
+    fn incremental_sync_3d_handles_1000_static_20_dynamic_same_tick_despawn_and_parent_move() {
+        let mut app = me_app::App::new();
+        app.add_plugin(crate::PhysicsPlugin);
+        let mut statics = Vec::with_capacity(1000);
+        for i in 0..1000 {
+            statics.push(app.world.spawn((
+                LocalTransform::from_translation(Vec3::new((i as f32) * 3.0, -10.0, 0.0)),
+                Collider3D::default(),
+            )).id());
+        }
+        let mut dynamics = Vec::with_capacity(20);
+        for i in 0..20 {
+            dynamics.push(app.world.spawn((
+                LocalTransform::from_translation(Vec3::new((i as f32) * 3.0, 5.0, 0.0)),
+                RigidBody3D::default(),
+                Collider3D::default(),
+            )).id());
+        }
+        let parent = app.world.spawn(LocalTransform::from_translation(Vec3::new(0.0, 50.0, 0.0))).id();
+        let child = app.world.spawn((
+            ParentEntity(parent),
+            LocalTransform::IDENTITY,
+            Collider3D::default(),
+        )).id();
+
+        app.tick_fixed_once();
+        let y_after_1 = app.world.get::<LocalTransform>(dynamics[0]).unwrap().translation[1];
+        for _ in 0..5 {
+            app.tick_fixed_once();
+        }
+        let y_after_6 = app.world.get::<LocalTransform>(dynamics[0]).unwrap().translation[1];
+        assert!(y_after_6 < y_after_1, "dynamic body must keep falling under fast sync");
+        assert_eq!(app.world.resource::<PhysicsWorld3D>().collider_count(), 1021);
+
+        // Same-tick consecutive direct mutations via `sync_bodies_and_colliders_3d`.
+        let moved_static = statics[500];
+        app.world.get_mut::<LocalTransform>(moved_static).unwrap().translation = [1234.0, 123.0, 0.0];
+        sync_bodies_and_colliders_3d(&mut app.world);
+        let hit1 = app.world.resource::<PhysicsWorld3D>()
+            .raycast(Vec3::new(1234.0, 130.0, 0.0), Vec3::NEG_Y, 10.0);
+        assert_eq!(hit1.and_then(|h| h.entity), Some(moved_static));
+
+        app.world.get_mut::<LocalTransform>(moved_static).unwrap().translation = [1334.0, 123.0, 0.0];
+        sync_bodies_and_colliders_3d(&mut app.world);
+        assert!(app.world.resource::<PhysicsWorld3D>()
+            .raycast(Vec3::new(1234.0, 130.0, 0.0), Vec3::NEG_Y, 10.0).is_none());
+        let hit2 = app.world.resource::<PhysicsWorld3D>()
+            .raycast(Vec3::new(1334.0, 130.0, 0.0), Vec3::NEG_Y, 10.0);
+        assert_eq!(hit2.and_then(|h| h.entity), Some(moved_static));
+
+        // Non-physics parent move must propagate to child collider.
+        app.world.get_mut::<LocalTransform>(parent).unwrap().translation = [-50.0, 80.0, 0.0];
+        app.tick_fixed_once();
+        let child_hit = app.world.resource::<PhysicsWorld3D>()
+            .raycast(Vec3::new(-50.0, 85.0, 0.0), Vec3::NEG_Y, 10.0);
+        assert_eq!(child_hit.and_then(|h| h.entity), Some(child));
+
+        // Despawn must remove collider cleanly.
+        app.world.despawn(statics[10]);
+        app.tick_fixed_once();
+        assert_eq!(app.world.resource::<PhysicsWorld3D>().collider_count(), 1020);
     }
 }

@@ -59,6 +59,7 @@ impl RelativeJoint2D {
         }
     }
 
+    #[cfg(feature = "physics-2d")]
     pub(crate) fn needs_normalization(self, normalized: Self) -> bool {
         [self.linear_offset[0], self.linear_offset[1], self.angular_offset_deg, self.max_force, self.max_torque, self.correction_factor]
             .map(f32::to_bits) != [normalized.linear_offset[0], normalized.linear_offset[1], normalized.angular_offset_deg,

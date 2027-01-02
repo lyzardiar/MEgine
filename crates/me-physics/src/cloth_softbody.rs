@@ -207,6 +207,7 @@ impl Cloth3D {
             aero_forces: Vec::new(),
             hit_normals: Vec::new(),
             prepared_colliders: Vec::new(),
+            active_colliders: Vec::new(),
         }
     }
 }
@@ -380,6 +381,7 @@ impl SoftBody3D {
             aero_forces: Vec::new(),
             hit_normals: Vec::new(),
             prepared_colliders: Vec::new(),
+            active_colliders: Vec::new(),
         }
     }
 }

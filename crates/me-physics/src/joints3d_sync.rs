@@ -45,6 +45,15 @@ pub(crate) struct JointState3D {
 }
 
 impl JointState3D {
+    pub(crate) fn has_active_joints(&self) -> bool { !self.entity_to_joints.is_empty() }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.entity_to_joints.is_empty()
+            && self.broken_joints.is_empty()
+            && self.reactions.is_empty()
+            && self.diagnostics.is_empty()
+    }
+
     pub(crate) fn reaction(&self, owner: JointOwner3D) -> Option<JointReaction3D> {
         self.reactions.get(&owner).copied()
     }
@@ -91,26 +100,11 @@ impl JointState3D {
     }
 }
 
-macro_rules! joint_handle_getters_3d {
-    ($($method:ident => $kind:ident),* $(,)?) => {
-        $(pub fn $method(&self, entity: Entity) -> Option<ImpulseJointHandle> {
-            self.joint_handle((entity, JointKind3D::$kind))
-        })*
-    };
-}
-
-macro_rules! set_missing_connected_body_3d {
-    ($world:expr, $owner:expr, $missing:expr, $($kind:ident => $ty:ty),* $(,)?) => {
-        match $owner.1 {
-            $(JointKind3D::$kind => if let Some(mut j) = $world.get_mut::<$ty>($owner.0) { j.connected_body = $missing; })*
-        }
-    };
-}
-
 impl PhysicsWorld3D {
     pub fn joint_count(&self) -> usize { self.impulse_joint_set.len() }
 
-    joint_handle_getters_3d! {
+    crate::reflect_macros::joint_handle_getters! {
+        JointKind3D;
         fixed_joint_handle => Fixed,
         hinge_joint_handle => Hinge,
         distance_joint_handle => Distance,
@@ -199,6 +193,14 @@ impl PhysicsWorld3D {
 
     /// Drop invalid joints before any rigid bodies are removed. Valid pairs retain their auto frames.
     pub(crate) fn cleanup_invalid_joints_3d(&mut self, world: &mut World, frames: &mut HashMap<Entity, TransformFrame3D>) -> Vec<PendingJoint3D> {
+        if self.joints.entity_to_joints.is_empty()
+            && self.joints.broken_joints.is_empty()
+            && self.joints.reactions.is_empty()
+            && self.joints.diagnostics.is_empty()
+            && !has_any_joint_3d(world)
+        {
+            return Vec::new();
+        }
         let mut query = world.query_filtered::<(Entity, Option<&HierarchyOrder>),
             Or<(With<FixedJoint3D>, With<HingeJoint3D>, With<DistanceJoint3D>, With<SpringJoint3D>, With<PrismaticJoint3D>, With<ConfigurableJoint3D>)>>();
         let mut owners: Vec<_> = query.iter(world).map(|(entity, order)| (order.map_or(u32::MAX, |order| order.0), entity)).collect();
@@ -324,6 +326,15 @@ impl PhysicsWorld3D {
     }
 }
 
+pub(crate) fn has_any_joint_3d(world: &World) -> bool {
+    crate::has_live_component::<FixedJoint3D>(world)
+        || crate::has_live_component::<HingeJoint3D>(world)
+        || crate::has_live_component::<DistanceJoint3D>(world)
+        || crate::has_live_component::<SpringJoint3D>(world)
+        || crate::has_live_component::<PrismaticJoint3D>(world)
+        || crate::has_live_component::<ConfigurableJoint3D>(world)
+}
+
 fn resolve_joint(world: &mut World, owner: JointOwner3D, settings: &JointSettings3D, frames: &mut HashMap<Entity, TransformFrame3D>,
     previous: Option<&JointBinding3D>, warn: &mut impl FnMut(JointDiagnosticKind3D)) -> Option<PendingJoint3D> {
     use JointDiagnosticKind3D::*;
@@ -336,7 +347,7 @@ fn resolve_joint(world: &mut World, owner: JointOwner3D, settings: &JointSetting
         RuntimeBodyBinding::Entity { entity, stable_id } => {
             if world.get_entity(entity).is_err() {
                 let missing = RuntimeBodyBinding::Missing(stable_id);
-                set_missing_connected_body_3d!(world, owner, missing,
+                crate::reflect_macros::set_missing_connected_body!(world, owner.0, JointKind3D, owner.1, missing,
                     Fixed => FixedJoint3D,
                     Hinge => HingeJoint3D,
                     Distance => DistanceJoint3D,

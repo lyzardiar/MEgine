@@ -3,9 +3,8 @@
 use crate::components2d::finite_or;
 use crate::vehicle3d::{Vehicle3D, VehicleRuntime3D, WheelConfig3D, WheelState3D};
 use me_base::{Quat, Vec3};
-use me_ecs::{Entity, LocalTransform, Name, ParentEntity, World};
-use std::cell::RefCell;
-use std::collections::HashMap;
+use me_ecs::{Entity, LocalTransform, Name, ParentEntity, Resource, World, bevy_ecs};
+use std::collections::{HashMap, HashSet};
 use std::f32::consts::TAU;
 
 const MAX_STACK_WHEELS: usize = 16;
@@ -526,11 +525,18 @@ fn estimate_wheelbase_and_track(wheels: &[SanitizedWheel3D]) -> (f32, f32) {
 
 #[cfg(feature = "physics-3d")]
 pub(crate) fn step_vehicles_3d(physics: &mut crate::PhysicsWorld3D, world: &mut World, dt: f32) {
-    let entities: Vec<Entity> = world
+    if !crate::has_live_component::<Vehicle3D>(world) {
+        return;
+    }
+    let mut entities: Vec<Entity> = world
         .query::<(Entity, &Vehicle3D)>()
         .iter(world)
         .filter_map(|(entity, vehicle)| vehicle.enabled.then_some(entity))
         .collect();
+    if entities.is_empty() {
+        return;
+    }
+    me_base::sort::sort_unstable_by_key(&mut entities, |entity| entity.to_bits());
 
     for entity in entities {
         let (impulses, runtime) = {
@@ -573,16 +579,24 @@ pub(crate) fn step_vehicles_3d(physics: &mut crate::PhysicsWorld3D, world: &mut 
     }
 }
 
-#[derive(Default)]
-struct WheelVisualCache {
+#[derive(Resource, Default)]
+struct VehicleWheelVisualCache {
     entries: HashMap<Entity, Vec<Option<Entity>>>,
     updates: Vec<(Entity, [f32; 3], [f32; 4])>,
     misses: Vec<Entity>,
+    miss_set: HashSet<Entity>,
     miss_children: HashMap<Entity, Vec<(Entity, String)>>,
 }
 
-thread_local! {
-    static WHEEL_VISUAL_CACHE: RefCell<WheelVisualCache> = RefCell::new(WheelVisualCache::default());
+#[cfg(feature = "physics-3d")]
+pub(crate) fn clear_vehicle_wheel_visual_cache(world: &mut World) {
+    if let Some(mut cache) = world.get_resource_mut::<VehicleWheelVisualCache>() {
+        cache.entries.clear();
+        cache.updates.clear();
+        cache.misses.clear();
+        cache.miss_set.clear();
+        cache.miss_children.clear();
+    }
 }
 
 trait WheelNameLookup {
@@ -615,11 +629,19 @@ impl WheelNameLookup for EcsNameLookup {
 }
 
 fn sync_vehicle_visual_wheels_inner<L: WheelNameLookup>(world: &mut World, names: &mut L) {
-    WHEEL_VISUAL_CACHE.with(|cell| {
-        let mut cache = cell.borrow_mut();
-        let WheelVisualCache { entries, updates, misses, miss_children } = &mut *cache;
+    if !crate::has_live_component::<Vehicle3D>(world)
+        || !crate::has_live_component::<VehicleRuntime3D>(world)
+    {
+        return;
+    }
+    if !world.contains_resource::<VehicleWheelVisualCache>() {
+        world.insert_resource(VehicleWheelVisualCache::default());
+    }
+    world.resource_scope(|world, mut cache: me_ecs::Mut<VehicleWheelVisualCache>| {
+        let VehicleWheelVisualCache { entries, updates, misses, miss_set, miss_children } = &mut *cache;
         updates.clear();
         misses.clear();
+        miss_set.clear();
 
         let mut query = world.query::<(Entity, &Vehicle3D, &VehicleRuntime3D)>();
         let mut active_vehicles = 0usize;
@@ -659,6 +681,7 @@ fn sync_vehicle_visual_wheels_inner<L: WheelNameLookup>(world: &mut World, names
             if !hit {
                 updates.truncate(updates_base);
                 misses.push(vehicle_entity);
+                miss_set.insert(vehicle_entity);
             }
         }
 
@@ -666,7 +689,7 @@ fn sync_vehicle_visual_wheels_inner<L: WheelNameLookup>(world: &mut World, names
             miss_children.clear();
             let mut parent_query = world.query::<(Entity, &ParentEntity)>();
             for (child, parent) in parent_query.iter(world) {
-                if misses.contains(&parent.0)
+                if miss_set.contains(&parent.0)
                     && let Some(name) = names.lookup(world, child)
                 {
                     miss_children.entry(parent.0).or_default().push((child, name));

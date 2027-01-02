@@ -5,7 +5,7 @@ impl PhysicsWorld2D {
     pub(super) fn cleanup(&mut self, world: &World, active: &HashSet<Entity>, events: &mut PhysicsEvents2D) {
         let mut removed = std::mem::take(&mut self.scratch.removed);
         removed.clear();
-        removed.extend(self.orders.keys().copied().filter(|entity| !active.contains(entity)));
+        removed.extend(self.orders.keys().copied().filter(|entity| !active.contains(entity) && !self.composites.contains_group(*entity)));
         me_base::sort::sort_by_key(&mut removed, |entity| order_key(&self.orders, *entity));
         for &entity in &removed {
             self.ignored_collisions.revoke(entity);
@@ -17,6 +17,7 @@ impl PhysicsWorld2D {
                 self.polygon_diagnostic_counts.remove(&entity);
                 self.edge_diagnostic_counts.remove(&entity);
             }
+            self.scratch.pruned_orders.push(entity);
         }
         self.scratch.removed = removed;
     }
@@ -37,6 +38,9 @@ impl PhysicsWorld2D {
 
     pub(super) fn remove_collider(&mut self, world: &World, handle: ColliderHandle, replacement: Option<ColliderSlot>, events: &mut PhysicsEvents2D) {
         let owner = self.collider_to_entity.remove(&handle).unwrap();
+        if owner.is_sensor {
+            self.sensor_count = self.sensor_count.saturating_sub(1);
+        }
         self.polygon_colliders.remove(&handle);
         self.edge_colliders.remove(&handle);
         self.changed_sensors.remove(&handle);
@@ -106,21 +110,142 @@ impl PhysicsWorld2D {
         let body_enabled = step::body_enabled(world, entity);
         let computed = world.get::<ComputedTileColliderChunks2D>(entity);
         let collider = world.get::<Collider2D>(entity).filter(|_| !self.composites.consumes(entity));
+        let mut specs = std::mem::take(&mut self.scratch.collider_specs);
         // Resolve once per component during normal publication. Compare the actual
         // values even when the registry was replaced by another with the same revision.
-        let specs = collider_specs(frame, matrix, parent.is_some(), group, collider,
+        collider_specs_into(frame, matrix, parent.is_some(), group, collider,
             world.get::<TilemapCollider2D>(entity).copied(), computed, outline,
-            world.get_resource::<crate::PhysicsMaterial2DRegistry>());
-        if specs.is_empty() && !self.entity_to_colliders.contains_key(&entity) { return; }
+            world.get_resource::<crate::PhysicsMaterial2DRegistry>(), &mut specs);
+        if specs.is_empty() && !self.entity_to_colliders.contains_key(&entity) {
+            self.scratch.collider_specs = specs;
+            return;
+        }
         let mut wake = std::mem::take(&mut self.scratch.wake);
         let mut seen = std::mem::take(&mut self.scratch.seen_slots);
         let mut stale = std::mem::take(&mut self.scratch.stale_slots);
         wake.clear();
         seen.clear();
         stale.clear();
+
+        // Fast in-place update path: avoid removing & re-inserting `entity_to_colliders`
+        // when every slot already exists with matching parent and geometry.
+        let all_in_place = self.entity_to_colliders.get(&entity).is_some_and(|current| {
+            current.len() == specs.len()
+                && specs.iter().all(|(slot, spec)| {
+                    current.get(slot).is_some_and(|binding| {
+                        self.collider_set[binding.handle].parent() == parent
+                            && binding.spec.geometry.matches(&spec.geometry)
+                    })
+                })
+        });
+        if all_in_place {
+            let mut hooks_dirty = Vec::new();
+            let mut contact_wake = Vec::new();
+            let mut mass_dirty = false;
+            let current = self.entity_to_colliders.get_mut(&entity).unwrap();
+            for (slot, mut spec) in specs.drain(..) {
+                spec.surface = spec.surface.with_layer_mask(layer_mask);
+                let binding = current.get_mut(&slot).unwrap();
+                let handle = binding.handle;
+                let pose_dirty = pose_changed(binding.spec.pose, spec.pose);
+                let surface_dirty = binding.spec.surface != spec.surface;
+                let owner = self.collider_to_entity.get_mut(&handle).unwrap();
+                let body_enabled_changed = owner.body_enabled != body_enabled;
+                let sensor_changed = owner.is_sensor != spec.surface.sensor;
+                owner.body_enabled = body_enabled;
+                if pose_dirty || surface_dirty || body_enabled_changed {
+                    let mut contact_dirty = false;
+                    let collider = &mut self.collider_set[handle];
+                    if surface_dirty {
+                        let groups_dirty = spec.surface.groups() != collider.collision_groups();
+                        contact_dirty = spec.surface.apply(collider) || groups_dirty;
+                        owner.group = group;
+                        if sensor_changed {
+                            collider.set_sensor(spec.surface.sensor);
+                            collider.set_active_collision_types(spec.surface.collision_types());
+                            owner.is_sensor = spec.surface.sensor;
+                            owner.sensor_generation += 1;
+                            if spec.surface.sensor {
+                                self.sensor_count += 1;
+                            } else {
+                                self.sensor_count = self.sensor_count.saturating_sub(1);
+                            }
+                            self.changed_sensors.insert(handle);
+                        }
+                        binding.spec.surface = spec.surface;
+                        mass_dirty = true;
+                    }
+                    if body_enabled_changed || sensor_changed && parent.is_none_or(|parent| self.rigid_body_set[parent].is_fixed()) {
+                        crate::colliders2d::refresh_pair_filters(collider);
+                    }
+                    if pose_dirty {
+                        if parent.is_some() {
+                            collider.set_position_wrt_parent(spec.pose);
+                            mass_dirty = true;
+                        } else {
+                            collider.set_position(spec.pose);
+                        }
+                        binding.spec.pose = spec.pose;
+                        if !self.queries_full_refresh {
+                            if self.dirty_aabb_handles.len() >= self.collider_set.len().max(64) {
+                                self.queries_full_refresh = true;
+                                self.dirty_aabb_handles.clear();
+                            } else {
+                                self.dirty_aabb_handles.push(handle);
+                            }
+                        }
+                        self.queries_dirty = true;
+                    }
+                    if contact_dirty {
+                        contact_wake.push(handle);
+                    }
+                    if body_enabled_changed {
+                        hooks_dirty.push(handle);
+                    }
+                }
+                if let crate::colliders2d::Geometry::Edge(edge) = &spec.geometry
+                    && !matches!(&binding.spec.geometry, crate::colliders2d::Geometry::Edge(prev) if Arc::ptr_eq(prev, edge))
+                {
+                    self.edge_colliders.insert(handle, Arc::clone(edge));
+                    binding.spec.geometry = spec.geometry;
+                    if !self.queries_full_refresh {
+                        if self.dirty_aabb_handles.len() >= self.collider_set.len().max(64) {
+                            self.queries_full_refresh = true;
+                            self.dirty_aabb_handles.clear();
+                        } else {
+                            self.dirty_aabb_handles.push(handle);
+                        }
+                    }
+                    self.queries_dirty = true;
+                    mass_dirty = true;
+                }
+            }
+            for handle in contact_wake {
+                self.collect_contact_wakeups(handle, &mut wake);
+            }
+            for handle in hooks_dirty {
+                self.sync_contact_hooks(handle);
+            }
+            if mass_dirty && let Some(parent) = parent {
+                self.mark_mass_properties_dirty(parent);
+            }
+            if !wake.is_empty() {
+                me_base::sort::sort_unstable_by_key(&mut wake, |handle| handle.into_raw_parts());
+                wake.dedup();
+                for &handle in &wake {
+                    self.island_manager.wake_up(&mut self.rigid_body_set, handle, true);
+                }
+            }
+            self.scratch.collider_specs = specs;
+            self.scratch.wake = wake;
+            self.scratch.seen_slots = seen;
+            self.scratch.stale_slots = stale;
+            return;
+        }
+
         let mut current = self.entity_to_colliders.remove(&entity).unwrap_or_default();
         let mut mass_dirty = false;
-        for (slot, mut spec) in specs {
+        for (slot, mut spec) in specs.drain(..) {
             spec.surface = spec.surface.with_layer_mask(layer_mask);
             seen.insert(slot);
             if let Some(binding) = current.get_mut(&slot)
@@ -146,6 +271,11 @@ impl PhysicsWorld2D {
                             collider.set_active_collision_types(spec.surface.collision_types());
                             owner.is_sensor = spec.surface.sensor;
                             owner.sensor_generation += 1;
+                            if spec.surface.sensor {
+                                self.sensor_count += 1;
+                            } else {
+                                self.sensor_count = self.sensor_count.saturating_sub(1);
+                            }
                             self.changed_sensors.insert(handle);
                         }
                         binding.spec.surface = spec.surface;
@@ -197,6 +327,9 @@ impl PhysicsWorld2D {
                 } else {
                     self.collider_set.insert(collider)
                 };
+                if spec.surface.sensor {
+                    self.sensor_count += 1;
+                }
                 self.collider_to_entity.insert(handle, ColliderOwner { entity, group, is_sensor: spec.surface.sensor, slot, body_enabled, sensor_generation: 0 });
                 if let crate::colliders2d::Geometry::Polygon(polygon) = &spec.geometry {
                     self.polygon_colliders.insert(handle, Arc::clone(polygon));
@@ -236,6 +369,7 @@ impl PhysicsWorld2D {
         for &handle in &wake {
             self.island_manager.wake_up(&mut self.rigid_body_set, handle, true);
         }
+        self.scratch.collider_specs = specs;
         self.scratch.wake = wake;
         self.scratch.seen_slots = seen;
         self.scratch.stale_slots = stale;

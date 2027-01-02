@@ -105,11 +105,7 @@ impl Surface {
 }
 
 pub(crate) fn refresh_pair_filters(collider: &mut Collider) {
-    // Mark GROUPS dirty so Rapier can rediscover filtered pairs without changing the configured groups.
-    let original = collider.solver_groups();
-    let temporary = if original == InteractionGroups::none() { InteractionGroups::all() } else { InteractionGroups::none() };
-    collider.set_solver_groups(temporary);
-    collider.set_solver_groups(original);
+    crate::reflect_macros::refresh_pair_filters!(collider, InteractionGroups);
 }
 
 #[derive(Clone)]
@@ -165,33 +161,35 @@ pub(crate) struct ColliderSpec {
     pub pose: Pose,
 }
 
-pub(crate) fn collider_specs(
+pub(crate) fn collider_specs_into(
     frame: TransformFrame, matrix: me_base::Mat4, attached: bool, group: u32, collider: Option<&Collider2D>,
     tilemap: Option<TilemapCollider2D>, computed: Option<&ComputedTileColliderChunks2D>, outline: Option<(Geometry, Vec2)>,
     registry: Option<&PhysicsMaterial2DRegistry>,
-) -> BTreeMap<ColliderSlot, ColliderSpec> {
+    out: &mut Vec<(ColliderSlot, ColliderSpec)>,
+) {
+    out.clear();
     let pose_with_offset = |offset: Vec2| {
         if attached { Pose::translation(offset.x, offset.y) } else { frame.with_offset(offset) }
     };
-    let mut specs = BTreeMap::new();
     if let Some(collider) = collider
         && let Some((geometry, offset)) = match &collider.shape {
             ColliderShape2D::Polygon { .. } | ColliderShape2D::MultiPolygon { .. } | ColliderShape2D::Edge { .. } => outline,
             _ => frame.geometry(collider, matrix).map(|(shape, offset)| (Geometry::Single(shape), offset)),
         }
     {
-        specs.insert(ColliderSlot::Single, ColliderSpec {
+        out.push((ColliderSlot::Single, ColliderSpec {
             geometry,
             surface: Surface::collider(collider, group, registry),
             pose: pose_with_offset(offset),
-        });
+        }));
     }
     if let (Some(config), Some(computed)) = (tilemap.filter(|config| config.enabled), computed) {
         let tile_frame = frame.tilemap_frame(matrix);
         let pose = pose_with_offset(tile_frame.scaled_offset(config.offset));
         if pose.translation.is_finite() {
             let surface = Surface::tilemap(config, group, registry);
-            specs.extend(computed.chunks.iter().map(|(&coord, chunk)| {
+            out.reserve(computed.chunks.len());
+            out.extend(computed.chunks.iter().map(|(&coord, chunk)| {
                 (ColliderSlot::Chunk(coord), ColliderSpec {
                     geometry: Geometry::Chunk { revision: chunk.revision, signed_scale: tile_frame.signed_scale, mode: config.geometry_mode },
                     surface,
@@ -200,7 +198,17 @@ pub(crate) fn collider_specs(
             }));
         }
     }
-    specs
+}
+
+#[allow(dead_code)]
+pub(crate) fn collider_specs(
+    frame: TransformFrame, matrix: me_base::Mat4, attached: bool, group: u32, collider: Option<&Collider2D>,
+    tilemap: Option<TilemapCollider2D>, computed: Option<&ComputedTileColliderChunks2D>, outline: Option<(Geometry, Vec2)>,
+    registry: Option<&PhysicsMaterial2DRegistry>,
+) -> BTreeMap<ColliderSlot, ColliderSpec> {
+    let mut vec = Vec::new();
+    collider_specs_into(frame, matrix, attached, group, collider, tilemap, computed, outline, registry, &mut vec);
+    vec.into_iter().collect()
 }
 
 #[derive(Clone)]

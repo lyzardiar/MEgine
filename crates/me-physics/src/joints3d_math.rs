@@ -13,7 +13,7 @@ use crate::{
 use me_base::{Mat3, Quat, Vec3};
 use me_ecs::{Entity, World};
 use rapier3d::prelude::Pose;
-use std::{collections::HashMap, f32::consts::{PI, TAU}};
+use std::collections::HashMap;
 
 pub const MIN_JOINT_SCALE_3D: f32 = 1e-4;
 const MIN_DIRECTION_LENGTH: f32 = 1e-6;
@@ -73,8 +73,7 @@ pub fn joint_anchor_world_to_local_3d(world: &World, entity: Entity, position: V
 }
 
 pub fn wrap_joint_angle_3d(angle_rad: f32) -> f32 {
-    let angle = angle_rad % TAU;
-    if angle <= -PI { angle + TAU } else if angle > PI { angle - TAU } else { angle }
+    crate::reflect_macros::wrap_signed_pi(angle_rad)
 }
 
 /// Signed X twist of the host joint frame relative to the connected joint frame, in (-π, π].
@@ -390,18 +389,17 @@ fn wrap_degrees(angle: f32) -> f32 {
 
 fn effective_limits(limits: JointAngleLimits3D, warn: &mut impl FnMut(JointDiagnosticKind3D)) -> JointAngleLimits3D {
     let defaults = JointAngleLimits3D::default();
-    let min = if limits.min_angle_deg.is_finite() { limits.min_angle_deg.clamp(-180.0, 180.0) } else { defaults.min_angle_deg };
-    let max = if limits.max_angle_deg.is_finite() { limits.max_angle_deg.clamp(-180.0, 180.0) } else { defaults.max_angle_deg };
-    let effective = JointAngleLimits3D { min_angle_deg: min, max_angle_deg: max.max(min) };
+    let (min_angle_deg, max_angle_deg) = crate::reflect_macros::sanitize_limit_pair(
+        limits.min_angle_deg, limits.max_angle_deg, defaults.min_angle_deg, defaults.max_angle_deg, Some((-180.0, 180.0)),
+    );
+    let effective = JointAngleLimits3D { min_angle_deg, max_angle_deg };
     if effective != limits { warn(InvalidJointLimits3D); }
     effective
 }
 
 fn effective_motor(motor: JointMotor3D, warn: &mut impl FnMut(JointDiagnosticKind3D)) -> JointMotor3D {
-    let effective = JointMotor3D {
-        target_speed_deg: if motor.target_speed_deg.is_finite() { motor.target_speed_deg } else { 0.0 },
-        max_torque: if motor.max_torque.is_finite() { motor.max_torque.max(0.0) } else { 0.0 },
-    };
+    let (target_speed_deg, max_torque) = crate::reflect_macros::sanitize_motor_pair(motor.target_speed_deg, motor.max_torque, 0.0);
+    let effective = JointMotor3D { target_speed_deg, max_torque };
     if effective != motor { warn(InvalidJointMotor3D); }
     effective
 }
@@ -491,18 +489,17 @@ fn effective_spring(stiffness: f32, damping: f32, model: JointSpringModel,
 
 fn effective_linear_limits(limits: JointLinearLimits3D, warn: &mut impl FnMut(JointDiagnosticKind3D)) -> JointLinearLimits3D {
     let defaults = JointLinearLimits3D::default();
-    let min = if limits.min_distance.is_finite() { limits.min_distance } else { defaults.min_distance };
-    let max = if limits.max_distance.is_finite() { limits.max_distance } else { defaults.max_distance };
-    let effective = JointLinearLimits3D { min_distance: min, max_distance: max.max(min) };
+    let (min_distance, max_distance) = crate::reflect_macros::sanitize_limit_pair(
+        limits.min_distance, limits.max_distance, defaults.min_distance, defaults.max_distance, None,
+    );
+    let effective = JointLinearLimits3D { min_distance, max_distance };
     if effective != limits { warn(InvalidJointLimits3D); }
     effective
 }
 
 fn effective_linear_motor(motor: JointLinearMotor3D, warn: &mut impl FnMut(JointDiagnosticKind3D)) -> JointLinearMotor3D {
-    let effective = JointLinearMotor3D {
-        target_speed: if motor.target_speed.is_finite() { motor.target_speed } else { 0.0 },
-        max_force: if motor.max_force.is_finite() { motor.max_force.max(0.0) } else { 0.0 },
-    };
+    let (target_speed, max_force) = crate::reflect_macros::sanitize_motor_pair(motor.target_speed, motor.max_force, 0.0);
+    let effective = JointLinearMotor3D { target_speed, max_force };
     if effective != motor { warn(InvalidJointMotor3D); }
     effective
 }

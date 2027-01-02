@@ -66,6 +66,13 @@ impl PhysicsWorld2D {
 
     pub(super) fn sync_relative_joints(&mut self, world: &mut World, dt: Option<f32>) -> Vec<(RigidBodyHandle, usize)> {
         if dt.is_none() && self.fixed_steps != 0 { return Vec::new(); }
+        if self.relative_joints.reports.is_empty()
+            && self.relative_joints.blocked_contacts.is_empty()
+            && self.relative_joints.contact_owners.is_empty()
+            && !crate::has_live_component::<RelativeJoint2D>(world)
+        {
+            return Vec::new();
+        }
         let mut query = world.query::<(Entity, Option<&SceneRecordId>, &RelativeJoint2D)>();
         let mut owners: Vec<_> = query.iter(world).map(|(entity, id, joint)| (entity, id.map(|id| id.0), *joint)).collect();
         me_base::sort::sort_unstable_by_key(&mut owners, |&(entity, id, _)| (id.is_none(), id.unwrap_or_default(), entity.to_bits()));

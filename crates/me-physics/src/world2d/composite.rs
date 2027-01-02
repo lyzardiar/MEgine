@@ -71,6 +71,9 @@ pub(super) struct CompositeState {
 
 impl CompositeState {
     pub fn consumes(&self, entity: Entity) -> bool { matches!(self.members.get(&entity), Some(CompositeMemberStatus2D::Consumed { .. })) }
+    pub fn contains_group(&self, entity: Entity) -> bool { self.groups.contains_key(&entity) }
+    pub fn has_consumed_members(&self) -> bool { self.members.values().any(|status| matches!(status, CompositeMemberStatus2D::Consumed { .. })) }
+    pub fn is_empty(&self) -> bool { self.groups.is_empty() && self.members.is_empty() }
 }
 
 impl PhysicsWorld2D {
@@ -94,6 +97,9 @@ impl PhysicsWorld2D {
     }
 
     pub(super) fn composite_member_tilemap_handles(&self) -> HashSet<ColliderHandle> {
+        if !self.composites.has_consumed_members() {
+            return HashSet::new();
+        }
         self.composites.members.iter().filter(|(_, status)| matches!(status, CompositeMemberStatus2D::Consumed { .. }))
             .filter_map(|(member, _)| self.entity_to_colliders.get(member))
             .flat_map(|bindings| bindings.iter().filter_map(|(slot, binding)| matches!(slot, ColliderSlot::Chunk(_)).then_some(binding.handle)))
@@ -115,6 +121,12 @@ impl PhysicsWorld2D {
     }
 
     pub(super) fn sync_composites(&mut self, world: &mut World, hierarchy: &mut HashMap<Entity, HierarchyTransform>, events: &mut PhysicsEvents2D, repair_bindings: bool) {
+        if self.composites.is_empty()
+            && !crate::has_live_component::<CompositeCollider2D>(world)
+            && !crate::has_live_component::<CompositeMember2D>(world)
+        {
+            return;
+        }
         let mut group_query = world.query::<(Entity, &CompositeCollider2D)>();
         let mut groups: Vec<_> = group_query.iter(world).map(|(entity, config)| (entity, *config, group_issue(world, hierarchy, entity, *config))).collect();
         me_base::sort::sort_by_key(&mut groups, |(entity, _, _)| record_order(world, *entity));

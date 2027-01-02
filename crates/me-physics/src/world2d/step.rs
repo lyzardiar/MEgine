@@ -123,6 +123,8 @@ impl ParticleQuerySnapshot2D {
             let edge = physics.sync_edge(source.entity, matrix, source.collider.as_ref(), source.dynamic_edge, false);
             physics.sync_colliders(world, source.entity, frame, matrix, None, polygon.or(edge), &mut events);
         }
+        physics.queries_dirty = true;
+        physics.queries_full_refresh = true;
         physics.refresh_queries();
         Self { physics, sources, disabled, scratch_hierarchy: HashMap::new(), scratch_entities: Vec::new(), scratch_sources: Vec::new() }
     }
@@ -170,7 +172,7 @@ fn synchronize_physics(world: &mut World, dt: Option<f32>) {
     }
     world.resource_scope(|world, mut physics: me_ecs::Mut<PhysicsWorld2D>| {
         let mut events = PhysicsEvents2D::default();
-        physics.synchronize(world, &mut events, false);
+        let fast_synced = physics.synchronize(world, &mut events, false);
         physics.push_transforms(dt);
         if let Some(dt) = dt {
             physics.apply_area_forces(world, dt);
@@ -202,20 +204,30 @@ fn synchronize_physics(world: &mut World, dt: Option<f32>) {
             }
         }
         world.resource_mut::<PhysicsEvents2D>().append(events);
-        physics.orders.retain(|entity, _| world.get_entity(*entity).is_ok());
+        if !fast_synced {
+            physics.prune_stale_orders(world);
+        }
         physics.publish_collider_distances();
         physics.publish_body_mass_properties();
     });
 }
 
 impl PhysicsWorld2D {
+    fn prune_stale_orders(&mut self, world: &World) {
+        for &entity in &self.scratch.pruned_orders {
+            self.orders.remove(&entity);
+        }
+        self.scratch.pruned_orders.clear();
+        self.orders.retain(|entity, _| world.get_entity(*entity).is_ok());
+    }
+
     /// Refresh a separate editor preview world through the normal collider publication path.
     /// Edit preview uses private event storage and never steps, writes back or repairs author references.
     pub fn sync_composite_preview_2d(&mut self, world: &mut World) {
         self.synchronize(world, &mut PhysicsEvents2D::default(), true);
         self.push_transforms(None);
         self.refresh_queries();
-        self.orders.retain(|entity, _| world.get_entity(*entity).is_ok());
+        self.prune_stale_orders(world);
     }
 
     fn run_simulation(&mut self, world: &World, dt: f32, events: &mut PhysicsEvents2D) {
@@ -245,7 +257,11 @@ impl PhysicsWorld2D {
                 self.composite_colliders.keys().chain(self.edge_colliders.keys()).copied(),
                 |handle| self.composite_colliders.contains_key(&handle) || self.edge_colliders.contains_key(&handle), &self.overlaps);
             let tilemap_handles = self.composite_member_tilemap_handles();
-            let triggers = self.final_pose_trigger_pairs();
+            let triggers = if self.sensor_count == 0 {
+                HashSet::new()
+            } else {
+                self.final_pose_trigger_pairs()
+            };
             collector.discard_pairs(&self.ignored_collisions.handles);
             let final_state = |handle, sensor| self.polygon_colliders.contains_key(&handle) || self.composite_colliders.contains_key(&handle) || self.edge_colliders.contains_key(&handle)
                 || (sensor && tilemap_handles.contains(&handle));
@@ -253,6 +269,9 @@ impl PhysicsWorld2D {
         }
         self.one_way.dirty_colliders.clear();
         self.finish_surface_effector_step();
+        self.dirty_aabb_handles.clear();
+        self.queries_dirty = false;
+        self.queries_full_refresh = false;
         for replacement in self.replaced_colliders.drain(..) {
             self.overlaps.remove_collider(replacement.handle, world, &self.orders, events);
         }

@@ -43,6 +43,7 @@ impl Default for RigidBody3D {
 }
 
 impl RigidBody3D {
+    #[cfg(feature = "physics-3d")]
     pub(crate) fn sanitized(self) -> Self {
         Self {
             gravity_scale: finite_or(self.gravity_scale, 1.0),
@@ -198,6 +199,7 @@ impl Default for Collider3D {
 }
 
 impl Collider3D {
+    #[cfg(feature = "physics-3d")]
     pub(crate) fn sanitized(self) -> Self {
         Self {
             offset: self.offset.map(|value| finite_or(value, 0.0)),

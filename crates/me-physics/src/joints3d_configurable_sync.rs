@@ -300,12 +300,18 @@ impl PhysicsWorld3D {
         dt: f32,
         transitions: &mut Vec<crate::events3d::Transition>,
     ) {
+        if !self.joints.has_active_joints() {
+            return;
+        }
         let substeps = self.integration_parameters.num_solver_iterations.max(1) as f32;
         let inv_dt = if dt.is_finite() && dt > 1e-6 { substeps / dt } else { 0.0 };
         let mut owners: Vec<(JointOwner3D, ImpulseJointHandle, f32, f32)> = self
             .joints
             .active_reaction_candidates()
             .collect();
+        if owners.is_empty() {
+            return;
+        }
         me_base::sort::sort_unstable_by_key(&mut owners, |&((entity, kind), ..)| {
             (order_key(&self.orders, entity), kind)
         });

@@ -106,7 +106,10 @@ impl PhysicsWorld3D {
     }
 
     pub(super) fn step_vehicles_3d(&mut self, world: &mut World, dt: f32) {
-        if !self.scratch.changed.is_empty() || !self.scratch.moved.is_empty() {
+        if !crate::has_live_component::<crate::Vehicle3D>(world) {
+            return;
+        }
+        if self.queries_dirty {
             self.refresh_queries();
         }
         crate::vehicle3d_solver::step_vehicles_3d(self, world, dt);

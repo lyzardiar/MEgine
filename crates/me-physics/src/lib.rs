@@ -5,6 +5,10 @@
 
 #[cfg(feature = "physics-2d")]
 mod colliders2d;
+mod reflect_macros;
+pub(crate) use reflect_macros::has_live_component;
+#[cfg(any(feature = "physics-2d", feature = "physics-3d"))]
+mod sync_tick;
 mod material2d;
 pub use material2d::{PhysicsMaterial2DRegistry, effective_surface_material_2d};
 #[cfg(feature = "physics-3d")]

@@ -1,14 +1,14 @@
 use crate::{
     BodyKind, ComputedTileColliderChunks2D, PhysicsEvents2D, PhysicsSettings2D, SceneLayer, TilemapCollider2D,
-    colliders2d::{ColliderBinding, ColliderSlot, collider_specs},
+    colliders2d::{ColliderBinding, ColliderSlot, collider_specs_into},
     composite2d_geometry::CompositeGeometry2D,
     events2d::{Overlaps, order_key},
     one_way2d::OneWayState,
-    transforms2d::{HierarchyTransform, TransformFrame, hierarchy_transform, local_from_pose, pose_changed},
+    transforms2d::{HierarchyTransform, TransformFrame, hierarchy_transform_with_path, local_from_pose, pose_changed},
 };
 pub use crate::components2d::{Collider2D, ColliderShape2D, RigidBody2D};
 use me_base::{Mat4, Vec2};
-use me_ecs::{Entity, HierarchyOrder, LocalTransform, Or, ParentEntity, Resource, With, World, bevy_ecs};
+use me_ecs::{Entity, LocalTransform, Or, ParentEntity, Resource, With, World, bevy_ecs};
 use rapier2d::glamx::glam::DVec2;
 use rapier2d::prelude::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -35,7 +35,9 @@ mod relative_joint;
 mod step;
 mod surface_effector;
 mod sync;
-use joints::JointState;
+mod sync_fast;
+use joints::{JointState, has_any_joint_2d};
+use sync_fast::SyncCache2D;
 use composite::CompositeState;
 pub use composite::{CompositeIssue2D, CompositeMemberStatus2D, CompositeSnapshot2D};
 pub use buoyancy_effector::{BuoyancyBodySample2D, BuoyancyImmersionSample2D, BuoyancyStepReport2D};
@@ -70,21 +72,20 @@ struct BodyBinding {
 #[derive(Default)]
 struct SyncScratch2D {
     hierarchy: HashMap<Entity, HierarchyTransform>,
+    hierarchy_path: Vec<Entity>,
+    collider_specs: Vec<(ColliderSlot, crate::colliders2d::ColliderSpec)>,
     frames: Vec<(Entity, TransformFrame)>,
     active: HashSet<Entity>,
     entities: Vec<(Entity, LocalTransform, u32)>,
     removed: Vec<Entity>,
+    pruned_orders: Vec<Entity>,
     wake: Vec<RigidBodyHandle>,
     seen_slots: std::collections::BTreeSet<ColliderSlot>,
     stale_slots: Vec<ColliderSlot>,
     writeback_pre_step: HashMap<Entity, HierarchyTransform>,
     writeback_bodies: Vec<(usize, Entity, Pose)>,
     buoyancy_hierarchy: HashMap<Entity, HierarchyTransform>,
-}
-
-pub(super) fn has_live_component<T: me_ecs::bevy_ecs::component::Component>(world: &World) -> bool {
-    let Some(id) = world.components().component_id::<T>() else { return false; };
-    world.archetypes().iter().any(|arch| !arch.is_empty() && arch.contains(id))
+    display_entities: Vec<Entity>,
 }
 
 struct BodyPointVelocity2D {
@@ -178,6 +179,11 @@ pub struct PhysicsWorld2D {
     surface_effectors: surface_effector::SurfaceEffectors,
     diagnostics: HashSet<(Entity, Diagnostic)>,
     warned_gravity: bool,
+    sensor_count: usize,
+    queries_dirty: bool,
+    queries_full_refresh: bool,
+    dirty_aabb_handles: Vec<ColliderHandle>,
+    sync_cache: SyncCache2D,
     scratch: SyncScratch2D,
 }
 
@@ -231,6 +237,11 @@ impl Default for PhysicsWorld2D {
             surface_effectors: surface_effector::SurfaceEffectors::default(),
             diagnostics: HashSet::new(),
             warned_gravity: false,
+            sensor_count: 0,
+            queries_dirty: false,
+            queries_full_refresh: false,
+            dirty_aabb_handles: Vec::new(),
+            sync_cache: SyncCache2D::default(),
             scratch: SyncScratch2D::default(),
         }
     }
@@ -401,10 +412,36 @@ impl PhysicsWorld2D {
         }
     }
 
-    fn synchronize(&mut self, world: &mut World, events: &mut PhysicsEvents2D, preview: bool) {
+    pub(super) fn mark_entity_colliders_dirty(&mut self, entity: Entity) {
+        if let Some(bindings) = self.entity_to_colliders.get(&entity) {
+            self.queries_dirty = true;
+            if self.queries_full_refresh {
+                return;
+            }
+            let cap = self.collider_set.len().max(64);
+            for binding in bindings.values() {
+                if self.dirty_aabb_handles.len() >= cap {
+                    self.queries_full_refresh = true;
+                    self.dirty_aabb_handles.clear();
+                    return;
+                }
+                self.dirty_aabb_handles.push(binding.handle);
+            }
+        }
+    }
+
+    fn synchronize(&mut self, world: &mut World, events: &mut PhysicsEvents2D, preview: bool) -> bool {
         self.apply_settings(world.get_resource::<PhysicsSettings2D>().copied().unwrap_or_default());
-        self.unpublish_removed_colliders(world, events);
+        let unpublished_any = self.unpublish_removed_colliders(world, events);
+        if unpublished_any {
+            self.sync_cache.invalidate();
+        }
+        if !preview && self.try_sync_fast_2d(world, events) {
+            return true;
+        }
+        let has_effectors = crate::has_live_component::<crate::SurfaceEffector2D>(world);
         let mut hierarchy = std::mem::take(&mut self.scratch.hierarchy);
+        let mut path = std::mem::take(&mut self.scratch.hierarchy_path);
         let mut frames = std::mem::take(&mut self.scratch.frames);
         let mut active = std::mem::take(&mut self.scratch.active);
         let mut entities = std::mem::take(&mut self.scratch.entities);
@@ -412,12 +449,12 @@ impl PhysicsWorld2D {
         frames.clear();
         active.clear();
         entities.clear();
-        let mut query = world.query_filtered::<(Entity, &LocalTransform, Option<&HierarchyOrder>), PhysicsEntities>();
+        let query = self.sync_cache.ensure_query(world);
         entities.extend(query.iter(world).map(|(e, local, order)| (e, *local, order.map_or(u32::MAX, |order| order.0))));
         me_base::sort::sort_by_key(&mut entities, |(entity, _, order)| (*order, entity.to_bits()));
         for &(entity, local, order) in &entities {
             self.orders.insert(entity, order);
-            let node = hierarchy_transform(world, entity, &mut hierarchy);
+            let node = hierarchy_transform_with_path(world, entity, &mut hierarchy, &mut path);
             if !node.active {
                 self.edge_cache.remove(&entity);
                 continue;
@@ -466,7 +503,7 @@ impl PhysicsWorld2D {
                 }
             }
             self.sync_one_way_colliders(world, entity, frame, matrix);
-            self.sync_surface_effector(world, entity, matrix, handle);
+            self.sync_surface_effector(world, entity, matrix, handle, has_effectors);
         }
         self.cleanup_pass_through();
         self.replaced_colliders.retain(|replacement| {
@@ -481,20 +518,41 @@ impl PhysicsWorld2D {
         });
         if let Some(pending_joints) = pending_joints { self.sync_joints(pending_joints); }
         self.scratch.hierarchy = hierarchy;
+        self.scratch.hierarchy_path = path;
         self.scratch.frames = frames;
         self.scratch.active = active;
         self.scratch.entities = entities;
+        self.queries_dirty = true;
+        self.queries_full_refresh = true;
+        if !preview {
+            self.record_sync_cache_2d(world, has_effectors);
+        }
+        false
     }
 
     fn push_transforms(&mut self, dt: Option<f32>) {
-        for &(entity, frame) in &self.scratch.frames {
+        let frames = std::mem::take(&mut self.scratch.frames);
+        for &(entity, frame) in &frames {
             if let Some(binding) = self.entity_to_body.get_mut(&entity) {
-                push_transform(&mut self.rigid_body_set, binding, frame.pose, dt);
+                let moved = push_transform(&mut self.rigid_body_set, binding, frame.pose, dt);
+                if moved {
+                    self.mark_entity_colliders_dirty(entity);
+                }
             }
         }
+        if dt.is_some() && !self.sync_cache.pending_resets.is_empty() {
+            let entity_to_body = &self.entity_to_body;
+            self.sync_cache
+                .pending_resets
+                .retain(|entity| entity_to_body.get(entity).is_some_and(|b| b.display.pending_reset.is_some()));
+        }
+        self.scratch.frames = frames;
     }
 
     fn refresh_queries(&mut self) {
+        if !self.queries_dirty && self.dirty_aabb_handles.is_empty() {
+            return;
+        }
         for binding in self.entity_to_body.values_mut() {
             let body = &mut self.rigid_body_set[binding.handle];
             let collider_count = body.colliders().len();
@@ -504,44 +562,69 @@ impl PhysicsWorld2D {
                 binding.last_collider_count = collider_count;
             }
         }
-        // Rapier's normal position propagation only covers moved bodies. A zero-step
-        // refresh also applies changed offsets on colliders whose parent stayed still.
-        for (&handle, _) in self.collider_to_entity.iter().filter(|(_, owner)| self.entity_to_body.contains_key(&owner.entity)) {
-            let collider = &self.collider_set[handle];
-            if let (Some(parent), Some(relative)) = (collider.parent(), collider.position_wrt_parent()) {
-                let pose = *self.rigid_body_set[parent].position() * *relative;
-                if pose_changed(*collider.position(), pose) {
-                    self.collider_set[handle].set_position(pose);
+        if !self.queries_full_refresh && self.dirty_aabb_handles.len().saturating_mul(2) <= self.collider_to_entity.len() {
+            let mut handles = std::mem::take(&mut self.dirty_aabb_handles);
+            me_base::sort::sort_unstable_by_key(&mut handles, |h| h.into_raw_parts());
+            handles.dedup();
+            for &handle in &handles {
+                let Some(collider) = self.collider_set.get(handle) else { continue; };
+                if let (Some(parent), Some(relative)) = (collider.parent(), collider.position_wrt_parent()) {
+                    let pose = *self.rigid_body_set[parent].position() * *relative;
+                    if pose_changed(*collider.position(), pose) {
+                        self.collider_set[handle].set_position(pose);
+                    }
+                }
+                let aabb = self.collider_set[handle].compute_aabb();
+                if aabb.mins.is_finite() && aabb.maxs.is_finite() {
+                    self.broad_phase.set_aabb(&self.integration_parameters, handle, aabb);
                 }
             }
-        }
-        for (handle, collider) in self.collider_set.iter() {
-            let aabb = collider.compute_aabb();
-            if aabb.mins.is_finite() && aabb.maxs.is_finite() {
-                self.broad_phase.set_aabb(&self.integration_parameters, handle, aabb);
+            handles.clear();
+            self.dirty_aabb_handles = handles;
+        } else {
+            // Rapier's normal position propagation only covers moved bodies. A zero-step
+            // refresh also applies changed offsets on colliders whose parent stayed still.
+            for (&handle, _) in self.collider_to_entity.iter().filter(|(_, owner)| self.entity_to_body.contains_key(&owner.entity)) {
+                let collider = &self.collider_set[handle];
+                if let (Some(parent), Some(relative)) = (collider.parent(), collider.position_wrt_parent()) {
+                    let pose = *self.rigid_body_set[parent].position() * *relative;
+                    if pose_changed(*collider.position(), pose) {
+                        self.collider_set[handle].set_position(pose);
+                    }
+                }
             }
+            for (handle, collider) in self.collider_set.iter() {
+                let aabb = collider.compute_aabb();
+                if aabb.mins.is_finite() && aabb.maxs.is_finite() {
+                    self.broad_phase.set_aabb(&self.integration_parameters, handle, aabb);
+                }
+            }
+            self.dirty_aabb_handles.clear();
         }
+        self.queries_dirty = false;
+        self.queries_full_refresh = false;
     }
 
     fn writeback(&mut self, world: &mut World) {
         let mut pre_step = std::mem::take(&mut self.scratch.writeback_pre_step);
         let mut bodies = std::mem::take(&mut self.scratch.writeback_bodies);
         let mut hierarchy = std::mem::take(&mut self.scratch.hierarchy);
+        let mut path = std::mem::take(&mut self.scratch.hierarchy_path);
         pre_step.clear();
         bodies.clear();
         hierarchy.clear();
         bodies.extend(self.entity_to_body.iter().filter_map(|(&entity, binding)| {
             let body = self.rigid_body_set.get(binding.handle)?;
             (binding.display.writeback_reset || (!body.is_fixed() && !body.is_sleeping()))
-                .then(|| (hierarchy_transform(world, entity, &mut pre_step).depth, entity, *body.position()))
+                .then(|| (hierarchy_transform_with_path(world, entity, &mut pre_step, &mut path).depth, entity, *body.position()))
         }));
         // The child's inverse parent transform must include its parent's writeback from this step.
         me_base::sort::sort_by_key(&mut bodies, |&(depth, entity, _)| (depth, entity.to_bits()));
         for &(_, entity, pose) in &bodies {
             let Some(local) = world.get::<LocalTransform>(entity).copied() else { continue };
-            let live = hierarchy_transform(world, entity, &mut hierarchy);
+            let live = hierarchy_transform_with_path(world, entity, &mut hierarchy, &mut path);
             let frame = TransformFrame::new(live.matrix, &local);
-            let parent = world.get::<ParentEntity>(entity).map(|link| hierarchy_transform(world, link.0, &mut hierarchy).matrix);
+            let parent = world.get::<ParentEntity>(entity).map(|link| hierarchy_transform_with_path(world, link.0, &mut hierarchy, &mut path).matrix);
             let polygon = self.polygon_cache.contains_key(&entity);
             let mut observed_pose = frame.pose;
             if let Some(result) = local_from_pose(local, pose, frame, parent, polygon)
@@ -549,7 +632,7 @@ impl PhysicsWorld2D {
             {
                 *slot = result;
                 hierarchy.remove(&entity);
-                observed_pose = TransformFrame::new(hierarchy_transform(world, entity, &mut hierarchy).matrix, &result).pose;
+                observed_pose = TransformFrame::new(hierarchy_transform_with_path(world, entity, &mut hierarchy, &mut path).matrix, &result).pose;
             }
             if let Some(binding) = self.entity_to_body.get_mut(&entity) {
                 binding.observed_pose = observed_pose;
@@ -558,6 +641,7 @@ impl PhysicsWorld2D {
         self.scratch.writeback_pre_step = pre_step;
         self.scratch.writeback_bodies = bodies;
         self.scratch.hierarchy = hierarchy;
+        self.scratch.hierarchy_path = path;
     }
 }
 
@@ -584,15 +668,16 @@ fn update_body(body: &mut RigidBody, config: RigidBody2D, previous: RigidBody2D)
     body.wake_up(true);
 }
 
-fn push_transform(bodies: &mut RigidBodySet, binding: &mut BodyBinding, pose: Pose, dt: Option<f32>) {
+fn push_transform(bodies: &mut RigidBodySet, binding: &mut BodyBinding, pose: Pose, dt: Option<f32>) -> bool {
     let handle = binding.handle;
     if dt.is_some() && let Some(target) = binding.display.pending_reset.take() {
         bodies[handle].set_position(target, true);
         binding.display.break_on_commit = true;
         binding.display.writeback_reset = true;
-        return;
+        return true;
     }
     let externally_moved = pose_changed(binding.observed_pose, pose);
+    let mut moved = false;
     if let Some(dt) = dt
         && binding.config.kind == BodyKind::KinematicPosition
     {
@@ -610,10 +695,13 @@ fn push_transform(bodies: &mut RigidBodySet, binding: &mut BodyBinding, pose: Po
         };
         if target.translation.is_finite() && target.rotation.angle().is_finite() && pose_changed(*bodies[handle].next_position(), target) {
             bodies[handle].set_next_kinematic_position(target);
+            moved = true;
         }
     } else if externally_moved && (*bodies[handle].position() != pose || *bodies[handle].next_position() != pose) {
         bodies[handle].set_position(pose, true);
         binding.display.break_on_commit = true;
+        moved = true;
     }
     binding.observed_pose = pose;
+    moved
 }

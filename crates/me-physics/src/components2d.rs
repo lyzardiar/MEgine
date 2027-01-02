@@ -52,6 +52,7 @@ impl Default for RigidBody2D {
 }
 
 impl RigidBody2D {
+    #[cfg(feature = "physics-2d")]
     pub(crate) fn sanitized(self) -> Self {
         Self {
             gravity_scale: finite_or(self.gravity_scale, 1.0),
@@ -126,6 +127,7 @@ impl ColliderShape2D {
         }
     }
 
+    #[cfg(feature = "physics-2d")]
     pub(crate) fn same_size(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Cuboid { half_extents: a }, Self::Cuboid { half_extents: b }) => same_dimension(a[0], b[0]) && same_dimension(a[1], b[1]),
@@ -138,6 +140,7 @@ impl ColliderShape2D {
         }
     }
 
+    #[cfg(feature = "physics-2d")]
     pub(crate) fn scaled(&self, scale: Vec2) -> Option<Self> {
         if matches!(self, Self::Polygon { .. } | Self::MultiPolygon { .. } | Self::Edge { .. }) || !self.is_valid() {
             return None;
@@ -221,6 +224,7 @@ pub(crate) fn finite_or(value: f32, fallback: f32) -> f32 {
 
 // Measuring the length of rotated matrix columns introduces rounding even
 // when author scale and geometry did not change.
+#[cfg(feature = "physics-2d")]
 pub(crate) fn same_dimension(a: f32, b: f32) -> bool {
     (a - b).abs() <= 8.0 * f32::EPSILON * a.abs().max(b.abs())
 }

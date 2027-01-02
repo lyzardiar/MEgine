@@ -19,6 +19,8 @@ pub(super) struct SurfaceEffectors {
 }
 
 impl SurfaceEffectors {
+    pub(super) fn has_state(&self) -> bool { !self.active.is_empty() || !self.previous.is_empty() }
+
     pub(super) fn remove(&mut self, handle: ColliderHandle) {
         self.active.remove(&handle);
         self.previous.remove(&handle);
@@ -47,7 +49,8 @@ fn projected_velocity(velocity: Vec2, normal: Vec2) -> Vec2 {
 }
 
 impl PhysicsWorld2D {
-    pub(super) fn sync_surface_effector(&mut self, world: &World, entity: Entity, matrix: Mat4, body: Option<RigidBodyHandle>) {
+    pub(super) fn sync_surface_effector(&mut self, world: &World, entity: Entity, matrix: Mat4, body: Option<RigidBodyHandle>, has_effectors: bool) {
+        if !has_effectors && self.surface_effectors.active.is_empty() && self.surface_effectors.previous.is_empty() { return; }
         let Some(binding) = self.entity_to_colliders.get(&entity).and_then(|bindings| bindings.get(&ColliderSlot::Single)) else { return; };
         let handle = binding.handle;
         let resolved = world.get::<SurfaceEffector2D>(entity).map(|config| config.normalized())

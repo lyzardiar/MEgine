@@ -25,7 +25,10 @@ macro_rules! impl_script_motion {
 
             fn begin_script_forces(&mut self, dt: f32) -> Vec<(RigidBodyHandle, $vector)> {
                 let mut applied = Vec::new();
-                for (handle, (entity, force)) in std::mem::take(&mut self.script_forces) {
+                if self.script_forces.is_empty() { return applied; }
+                let mut pending: Vec<_> = std::mem::take(&mut self.script_forces).into_iter().collect();
+                me_base::sort::sort_unstable_by_key(&mut pending, |&(handle, _)| handle.into_raw_parts());
+                for (handle, (entity, force)) in pending {
                     if force == <$vector>::ZERO || !$available(self, entity) { continue; }
                     let Some(body) = self.rigid_body_set.get_mut(handle).filter(|body| body.is_dynamic()) else { continue; };
                     let previous = body.user_force();

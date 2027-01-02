@@ -35,7 +35,7 @@ impl PhysicsWorld3D {
         if !self.scratch.inputs.has_controllers {
             return;
         }
-        if !self.scratch.changed.is_empty() || !self.scratch.moved.is_empty() {
+        if self.queries_dirty {
             self.refresh_queries();
         }
         for input in self.scratch.inputs.ordered() {

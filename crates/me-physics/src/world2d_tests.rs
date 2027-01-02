@@ -376,7 +376,7 @@ fn effective_mirrored_collider_matches_runtime_query_and_recovers_from_degenerac
     let local = app.world.get::<LocalTransform>(child).unwrap();
     let world = app.world.get::<WorldTransform>(child).unwrap();
     let effective = effective_collider_2d(collider, local, world).unwrap();
-    assert!((effective.center - Vec2::new(0.5, 1.5)).length() < 1e-5);
+    assert!((effective.center - Vec2::new(3.5, 0.5)).length() < 1e-5);
     let ColliderShape2D::Cuboid { half_extents: extents } = effective.shape else { panic!("expected a box") };
     assert!((Vec2::from_array(extents) - Vec2::new(1.5, 0.75)).length() < 1e-5);
 
@@ -445,4 +445,163 @@ fn tilemap_outline_is_queryable_and_runtime_reset_clears_state() {
     assert_eq!(app.world.resource::<Time>().frame_count, 0);
     assert!(events(&app).collisions.is_empty() && events(&app).triggers.is_empty());
     assert_eq!(app.world.resource::<PhysicsWorld3D>().gravity, Vec3::new(0.0, -9.81, 0.0));
+}
+
+#[test]
+fn mirrored_y_ancestor_matches_matrix_offset_for_2d_primitive_collider() {
+    let mut app = app([0.0; 2]);
+    let parent = app.world.spawn(LocalTransform::from_trs(
+        Vec3::new(1.0, 2.0, 0.0),
+        Quat::from_rotation_z(0.25),
+        Vec3::new(1.0, -2.0, 1.0),
+    )).id();
+    let collider = Collider2D {
+        shape: ColliderShape2D::Cuboid { half_extents: [0.5, 0.25] },
+        offset: [0.3, 0.7],
+        ..Default::default()
+    };
+    let child = app.world.spawn((
+        ParentEntity(parent),
+        LocalTransform::from_trs(Vec3::new(0.5, -0.25, 0.0), Quat::IDENTITY, Vec3::ONE),
+        collider.clone(),
+    )).id();
+
+    app.tick_edit_only();
+    let local = app.world.get::<LocalTransform>(child).unwrap();
+    let world_tf = app.world.get::<WorldTransform>(child).unwrap();
+    let expected = world_tf.to_mat4().transform_point3(Vec3::new(0.3, 0.7, 0.0)).truncate();
+    let effective = effective_collider_2d(&collider, local, world_tf).unwrap();
+    assert!(effective.center.distance(expected) < 1e-4, "expected {expected:?}, got {:?}", effective.center);
+
+    sync_bodies_and_colliders_2d(&mut app.world);
+    assert_eq!(physics(&app).intersect_point(effective.center, QueryFilter2D::default()), [child]);
+}
+
+#[test]
+fn incremental_sync_2d_handles_1000_static_20_dynamic_same_tick_despawn_and_parent_move() {
+    let mut app = app([0.0, -9.81]);
+    let mut statics = Vec::with_capacity(1000);
+    for i in 0..1000 {
+        statics.push(app.world.spawn((
+            LocalTransform::from_translation(Vec3::new((i as f32) * 3.0, -10.0, 0.0)),
+            Collider2D::default(),
+        )).id());
+    }
+    let mut dynamics = Vec::with_capacity(20);
+    for i in 0..20 {
+        dynamics.push(app.world.spawn((
+            LocalTransform::from_translation(Vec3::new((i as f32) * 3.0, 5.0, 0.0)),
+            RigidBody2D::default(),
+            Collider2D::default(),
+        )).id());
+    }
+    let parent = app.world.spawn(LocalTransform::from_translation(Vec3::new(0.0, 50.0, 0.0))).id();
+    let child = app.world.spawn((
+        ParentEntity(parent),
+        LocalTransform::IDENTITY,
+        Collider2D::default(),
+    )).id();
+
+    // Initial full sync + steady-state incremental steps.
+    tick(&mut app);
+    let y_after_1 = position(&app, dynamics[0]).y;
+    for _ in 0..5 {
+        tick(&mut app);
+    }
+    assert!(position(&app, dynamics[0]).y < y_after_1, "dynamic body must keep falling under fast sync");
+    assert_eq!(physics(&app).collider_count(), 1021);
+
+    // Same-tick consecutive direct mutations via `sync_bodies_and_colliders_2d`.
+    let moved_static = statics[500];
+    app.world.get_mut::<LocalTransform>(moved_static).unwrap().translation = [1234.0, 123.0, 0.0];
+    sync_bodies_and_colliders_2d(&mut app.world);
+    assert_eq!(physics(&app).intersect_point(Vec2::new(1234.0, 123.0), QueryFilter2D::default()), [moved_static]);
+
+    app.world.get_mut::<LocalTransform>(moved_static).unwrap().translation = [1334.0, 123.0, 0.0];
+    sync_bodies_and_colliders_2d(&mut app.world);
+    assert!(physics(&app).intersect_point(Vec2::new(1234.0, 123.0), QueryFilter2D::default()).is_empty());
+    assert_eq!(physics(&app).intersect_point(Vec2::new(1334.0, 123.0), QueryFilter2D::default()), [moved_static]);
+
+    // Non-physics parent move must propagate to child collider.
+    app.world.get_mut::<LocalTransform>(parent).unwrap().translation = [-50.0, 80.0, 0.0];
+    tick(&mut app);
+    assert_eq!(physics(&app).intersect_point(Vec2::new(-50.0, 80.0), QueryFilter2D::default()), [child]);
+
+    // Despawn must remove collider cleanly.
+    app.world.despawn(statics[10]);
+    tick(&mut app);
+    assert_eq!(physics(&app).collider_count(), 1020);
+}
+
+#[test]
+fn external_ancestor_component_removal_invalidates_fast_sync_2d() {
+    let mut app = app([0.0, 0.0]);
+    let grandparent = app.world.spawn(LocalTransform::from_translation(Vec3::new(10.0, 0.0, 0.0))).id();
+    let parent = app.world.spawn((
+        LocalTransform::IDENTITY,
+        ParentEntity(grandparent),
+        SceneActive(true),
+    )).id();
+    let child = app.world.spawn((
+        LocalTransform::IDENTITY,
+        ParentEntity(parent),
+        Collider2D::default(),
+    )).id();
+    // Pre-create target archetype without `ParentEntity` so removal does not bump archetype generation.
+    let _dummy = app.world.spawn((LocalTransform::IDENTITY, SceneActive(true))).id();
+
+    tick(&mut app);
+    assert_eq!(physics(&app).intersect_point(Vec2::new(10.0, 0.0), QueryFilter2D::default()), [child]);
+
+    app.world.entity_mut(parent).remove::<ParentEntity>();
+    tick(&mut app);
+    assert!(physics(&app).intersect_point(Vec2::new(10.0, 0.0), QueryFilter2D::default()).is_empty());
+    assert_eq!(physics(&app).intersect_point(Vec2::ZERO, QueryFilter2D::default()), [child]);
+}
+
+#[test]
+fn opposite_scene_layer_swap_triggers_full_sync_2d() {
+    let mut app = app([0.0, 0.0]);
+    let a = app.world.spawn((
+        LocalTransform::from_translation(Vec3::ZERO),
+        Collider2D::default(),
+        SceneLayer(2),
+    )).id();
+    let b = app.world.spawn((
+        LocalTransform::from_translation(Vec3::new(10.0, 0.0, 0.0)),
+        Collider2D::default(),
+    )).id();
+
+    tick(&mut app);
+    let filter_layer2 = QueryFilter2D { layer_mask: 1 << 2, ..Default::default() };
+    assert_eq!(physics(&app).intersect_point(Vec2::ZERO, filter_layer2), [a]);
+    assert!(physics(&app).intersect_point(Vec2::new(10.0, 0.0), filter_layer2).is_empty());
+
+    app.world.entity_mut(a).remove::<SceneLayer>();
+    app.world.entity_mut(b).insert(SceneLayer(2));
+    tick(&mut app);
+
+    assert!(physics(&app).intersect_point(Vec2::ZERO, filter_layer2).is_empty());
+    assert_eq!(physics(&app).intersect_point(Vec2::new(10.0, 0.0), filter_layer2), [b]);
+}
+
+#[test]
+fn queue_body_pose_reset_survives_intervening_sync_without_dt() {
+    let mut app = app([0.0, 0.0]);
+    let actor = app.world.spawn((
+        LocalTransform::IDENTITY,
+        RigidBody2D { can_sleep: false, ..Default::default() },
+        Collider2D::default(),
+    )).id();
+
+    tick(&mut app);
+    let target = BodyDisplayPose2D { position: Vec2::new(7.5, -3.25), angle: 0.25 };
+    assert!(app.world.resource_mut::<PhysicsWorld2D>().queue_body_pose_reset(actor, target));
+
+    // Intervening dt = None sync must NOT discard pending_reset.
+    sync_bodies_and_colliders_2d(&mut app.world);
+    tick(&mut app);
+
+    let pos = position(&app, actor);
+    assert!((pos.x - target.position.x).abs() < 1e-4 && (pos.y - target.position.y).abs() < 1e-4, "expected {:?}, got {pos:?}", target.position);
 }

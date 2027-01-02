@@ -1,11 +1,9 @@
 //! Configurable 6-DOF 3D joint component, motion/limit/drive types, and archive representation.
 
 use crate::joint_binding::JointSpringModel;
+use crate::reflect_macros::reflect_type;
 use crate::{RigidBody3D, RuntimeBodyBinding, SerializedBodyBinding};
-use me_base::{
-    FieldConstraints, FieldKind, FieldMeta, Mat3, Quat, ReflectedType, SchemaVersion, TypeMeta,
-    TypeUuid, Vec3,
-};
+use me_base::{FieldKind, Mat3, Quat, TypeUuid, Vec3};
 use me_ecs::{Component, LocalTransform, WorldTransform, bevy_ecs};
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
@@ -248,89 +246,58 @@ impl Default for SerializedConfigurableJoint3D {
     }
 }
 
+macro_rules! copy_configurable_fields {
+    ($dst:ident, $src:expr, $connected_body:expr) => {
+        $dst {
+            enabled: $src.enabled,
+            connected_body: $connected_body,
+            collide_connected: $src.collide_connected,
+            auto_configure_connected_anchor: $src.auto_configure_connected_anchor,
+            local_anchor_a: $src.local_anchor_a,
+            local_anchor_b: $src.local_anchor_b,
+            local_axis_a: $src.local_axis_a,
+            local_secondary_axis_a: $src.local_secondary_axis_a,
+            local_axis_b: $src.local_axis_b,
+            local_secondary_axis_b: $src.local_secondary_axis_b,
+            x_motion: $src.x_motion,
+            y_motion: $src.y_motion,
+            z_motion: $src.z_motion,
+            angular_x_motion: $src.angular_x_motion,
+            angular_y_motion: $src.angular_y_motion,
+            angular_z_motion: $src.angular_z_motion,
+            linear_limit_x: $src.linear_limit_x,
+            linear_limit_y: $src.linear_limit_y,
+            linear_limit_z: $src.linear_limit_z,
+            angular_limit_x: $src.angular_limit_x,
+            angular_limit_y: $src.angular_limit_y,
+            angular_limit_z: $src.angular_limit_z,
+            target_position: $src.target_position,
+            target_velocity: $src.target_velocity,
+            target_rotation_deg: $src.target_rotation_deg,
+            target_angular_velocity_deg: $src.target_angular_velocity_deg,
+            x_drive: $src.x_drive,
+            y_drive: $src.y_drive,
+            z_drive: $src.z_drive,
+            angular_x_drive: $src.angular_x_drive,
+            angular_y_drive: $src.angular_y_drive,
+            angular_z_drive: $src.angular_z_drive,
+            limit_stiffness: $src.limit_stiffness,
+            limit_damping: $src.limit_damping,
+            break_force: $src.break_force,
+            break_torque: $src.break_torque,
+        }
+    };
+}
+
 impl From<ConfigurableJoint3D> for SerializedConfigurableJoint3D {
     fn from(j: ConfigurableJoint3D) -> Self {
-        Self {
-            enabled: j.enabled,
-            connected_body: j.connected_body.into(),
-            collide_connected: j.collide_connected,
-            auto_configure_connected_anchor: j.auto_configure_connected_anchor,
-            local_anchor_a: j.local_anchor_a,
-            local_anchor_b: j.local_anchor_b,
-            local_axis_a: j.local_axis_a,
-            local_secondary_axis_a: j.local_secondary_axis_a,
-            local_axis_b: j.local_axis_b,
-            local_secondary_axis_b: j.local_secondary_axis_b,
-            x_motion: j.x_motion,
-            y_motion: j.y_motion,
-            z_motion: j.z_motion,
-            angular_x_motion: j.angular_x_motion,
-            angular_y_motion: j.angular_y_motion,
-            angular_z_motion: j.angular_z_motion,
-            linear_limit_x: j.linear_limit_x,
-            linear_limit_y: j.linear_limit_y,
-            linear_limit_z: j.linear_limit_z,
-            angular_limit_x: j.angular_limit_x,
-            angular_limit_y: j.angular_limit_y,
-            angular_limit_z: j.angular_limit_z,
-            target_position: j.target_position,
-            target_velocity: j.target_velocity,
-            target_rotation_deg: j.target_rotation_deg,
-            target_angular_velocity_deg: j.target_angular_velocity_deg,
-            x_drive: j.x_drive,
-            y_drive: j.y_drive,
-            z_drive: j.z_drive,
-            angular_x_drive: j.angular_x_drive,
-            angular_y_drive: j.angular_y_drive,
-            angular_z_drive: j.angular_z_drive,
-            limit_stiffness: j.limit_stiffness,
-            limit_damping: j.limit_damping,
-            break_force: j.break_force,
-            break_torque: j.break_torque,
-        }
+        copy_configurable_fields!(Self, j, j.connected_body.into())
     }
 }
 
 impl SerializedConfigurableJoint3D {
     pub fn with_resolved_body(self, connected_body: RuntimeBodyBinding) -> ConfigurableJoint3D {
-        ConfigurableJoint3D {
-            enabled: self.enabled,
-            connected_body,
-            collide_connected: self.collide_connected,
-            auto_configure_connected_anchor: self.auto_configure_connected_anchor,
-            local_anchor_a: self.local_anchor_a,
-            local_anchor_b: self.local_anchor_b,
-            local_axis_a: self.local_axis_a,
-            local_secondary_axis_a: self.local_secondary_axis_a,
-            local_axis_b: self.local_axis_b,
-            local_secondary_axis_b: self.local_secondary_axis_b,
-            x_motion: self.x_motion,
-            y_motion: self.y_motion,
-            z_motion: self.z_motion,
-            angular_x_motion: self.angular_x_motion,
-            angular_y_motion: self.angular_y_motion,
-            angular_z_motion: self.angular_z_motion,
-            linear_limit_x: self.linear_limit_x,
-            linear_limit_y: self.linear_limit_y,
-            linear_limit_z: self.linear_limit_z,
-            angular_limit_x: self.angular_limit_x,
-            angular_limit_y: self.angular_limit_y,
-            angular_limit_z: self.angular_limit_z,
-            target_position: self.target_position,
-            target_velocity: self.target_velocity,
-            target_rotation_deg: self.target_rotation_deg,
-            target_angular_velocity_deg: self.target_angular_velocity_deg,
-            x_drive: self.x_drive,
-            y_drive: self.y_drive,
-            z_drive: self.z_drive,
-            angular_x_drive: self.angular_x_drive,
-            angular_y_drive: self.angular_y_drive,
-            angular_z_drive: self.angular_z_drive,
-            limit_stiffness: self.limit_stiffness,
-            limit_damping: self.limit_damping,
-            break_force: self.break_force,
-            break_torque: self.break_torque,
-        }
+        copy_configurable_fields!(ConfigurableJoint3D, self, connected_body)
     }
 }
 
@@ -413,40 +380,6 @@ pub fn orthonormal_frame_3d(primary: [f32; 3], secondary: [f32; 3]) -> Option<Qu
     let z = normalize_checked(x.cross(y))?;
     let y = z.cross(x).normalize();
     Some(Quat::from_mat3(&Mat3::from_cols(x, y, z)).normalize())
-}
-
-macro_rules! reflected_field {
-    ($owner:ty, $field:ident, $ty:ty, $kind:expr, $range:expr) => {
-        FieldMeta {
-            name: stringify!($field),
-            kind: $kind,
-            offset: std::mem::offset_of!($owner, $field),
-            size: std::mem::size_of::<$ty>(),
-            constraints: FieldConstraints { range: $range, step: None, read_only: false },
-        }
-    };
-}
-
-macro_rules! reflect_type {
-    ($owner:ident, $pod:expr, [$($field:ident: $ty:ty => $kind:expr, $range:expr);* $(;)?]) => {
-        impl ReflectedType for $owner {
-            fn type_meta() -> TypeMeta {
-                const NAME: &str = concat!("me.physics.", stringify!($owner));
-                const FIELDS: &[FieldMeta] = &[
-                    $(reflected_field!($owner, $field, $ty, $kind, $range),)*
-                ];
-                TypeMeta {
-                    name: NAME,
-                    uuid: TypeUuid::from_name(NAME),
-                    version: SchemaVersion(1),
-                    size: std::mem::size_of::<Self>(),
-                    align: std::mem::align_of::<Self>(),
-                    is_pod: $pod,
-                    fields: FIELDS,
-                }
-            }
-        }
-    };
 }
 
 reflect_type!(JointMotion3D, true, []);

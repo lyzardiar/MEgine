@@ -1,6 +1,5 @@
 //! Stable entity references and shared joint models for 2D and 3D joints.
 
-use me_base::{FieldMeta, ReflectedType, SchemaVersion, TypeMeta, TypeUuid};
 use me_ecs::Entity;
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
@@ -37,21 +36,7 @@ impl JointSpringModel {
     }
 }
 
-impl ReflectedType for JointSpringModel {
-    fn type_meta() -> TypeMeta {
-        const NAME: &str = "me.physics.JointSpringModel";
-        const FIELDS: &[FieldMeta] = &[];
-        TypeMeta {
-            name: NAME,
-            uuid: TypeUuid::from_name(NAME),
-            version: SchemaVersion(1),
-            size: std::mem::size_of::<Self>(),
-            align: std::mem::align_of::<Self>(),
-            is_pod: true,
-            fields: FIELDS,
-        }
-    }
-}
+crate::reflect_macros::reflect_type!(JointSpringModel, true, []);
 
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
 pub enum SerializedBodyBinding {

@@ -31,15 +31,19 @@ pub(crate) struct TransformFrame {
 }
 
 impl TransformFrame {
-    pub fn new(matrix: Mat4, local: &LocalTransform) -> Self {
+    pub fn new(matrix: Mat4, _local: &LocalTransform) -> Self {
         let x = Vec2::new(matrix.x_axis.x, matrix.x_axis.y);
         let y = Vec2::new(matrix.y_axis.x, matrix.y_axis.y);
         let scale = Vec2::new(x.length(), y.length());
+        // The pose follows the world X axis. The XY determinant captures any
+        // remaining reflection, including mirrored ancestors.
+        let det = x.as_dvec2().perp_dot(y.as_dvec2());
+        let signed_scale = Vec2::new(scale.x, if det < 0.0 { -scale.y } else { scale.y });
         Self {
             pose: Pose::new(Vector::new(matrix.w_axis.x, matrix.w_axis.y), x.y.atan2(x.x)),
             world_z: matrix.w_axis.z,
             scale,
-            signed_scale: scale * Vec2::new(scale_sign(local.scale[0]), scale_sign(local.scale[1])),
+            signed_scale,
         }
     }
 
@@ -91,17 +95,13 @@ impl TransformFrame {
     }
 
     pub fn tilemap_frame(mut self, matrix: Mat4) -> Self {
-        // The pose already follows the world X axis. The XY determinant
-        // captures the remaining reflection, including mirrored ancestors.
+        // Kept as a thin pass-through now that TransformFrame::new derives Y reflection
+        // from the world XY determinant.
         let x = matrix.x_axis.truncate().truncate().as_dvec2();
         let y = matrix.y_axis.truncate().truncate().as_dvec2();
         self.signed_scale = Vec2::new(self.scale.x, self.scale.y.copysign(x.perp_dot(y) as f32));
         self
     }
-}
-
-fn scale_sign(value: f32) -> f32 {
-    if value < 0.0 { -1.0 } else { 1.0 }
 }
 
 pub(crate) fn pose_changed(a: Pose, b: Pose) -> bool {
@@ -131,6 +131,16 @@ impl Default for HierarchyTransform {
 // external edits and the previous substep's writeback are visible throughout the hierarchy.
 pub(crate) fn hierarchy_transform(world: &World, entity: Entity, cache: &mut HashMap<Entity, HierarchyTransform>) -> HierarchyTransform {
     let mut path = Vec::new();
+    hierarchy_transform_with_path(world, entity, cache, &mut path)
+}
+
+pub(crate) fn hierarchy_transform_with_path(
+    world: &World,
+    entity: Entity,
+    cache: &mut HashMap<Entity, HierarchyTransform>,
+    path: &mut Vec<Entity>,
+) -> HierarchyTransform {
+    path.clear();
     let mut next = entity;
     let mut resolved = loop {
         if let Some(&known) = cache.get(&next) {
@@ -146,7 +156,7 @@ pub(crate) fn hierarchy_transform(world: &World, entity: Entity, cache: &mut Has
         let Some(parent) = world.get::<ParentEntity>(next) else { break HierarchyTransform::default() };
         next = parent.0;
     };
-    for node in path.into_iter().rev() {
+    while let Some(node) = path.pop() {
         if let Some(local) = world.get::<LocalTransform>(node) {
             resolved.matrix *= Mat4::from(local.to_affine());
         }

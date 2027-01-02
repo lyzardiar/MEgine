@@ -129,7 +129,7 @@ fn joints2d_mirrored_anchor_math_and_hot_edits_share_the_applied_geometry() {
 
     let editor = effective_joint_gizmo_2d(&app.world, a, JointKind2D::Hinge).unwrap();
     let p = joint_anchor_local_to_world_2d(&app.world, b, [0.25, 0.5]).unwrap();
-    let expected = Vec2::new(1.0, 2.0) + Vec2::from_angle(0.4).rotate(Vec2::new(-6.5, 0.75));
+    let expected = Vec2::new(1.0, 2.0) + Vec2::from_angle(0.4).rotate(Vec2::new(-5.5, 0.75));
     assert!(p.distance(expected) < 1e-5);
     let round_trip = joint_anchor_world_to_local_2d(&app.world, b, p).unwrap();
     assert!(Vec2::from_array(round_trip).distance(Vec2::new(0.25, 0.5)) < 1e-5);

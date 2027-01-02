@@ -55,9 +55,10 @@ pub(crate) enum PreparedCollider3D {
 
 impl PreparedCollider3D {
     fn from_primitive(col: &ColliderPrimitive3D, margin: f32) -> Self {
+        let margin = margin.max(0.0);
         let (half_axis, radius) = match col.shape {
             ColliderPrimitiveShape3D::Ball { radius } => {
-                let r_eff = radius + margin;
+                let r_eff = radius.max(0.0) + margin;
                 return Self::Ball {
                     center: col.position,
                     r_eff,
@@ -67,7 +68,7 @@ impl PreparedCollider3D {
             ColliderPrimitiveShape3D::Cuboid { half_extents } => {
                 let inv_rot = col.rotation.inverse();
                 let m = Mat3::from_quat(col.rotation);
-                let he = Vec3::from_array(half_extents) + Vec3::splat(margin);
+                let he = Vec3::from_array(half_extents.map(|v| v.max(0.0))) + Vec3::splat(margin);
                 let world_he = Vec3::new(
                     m.x_axis.x.abs() * he.x + m.y_axis.x.abs() * he.y + m.z_axis.x.abs() * he.z,
                     m.x_axis.y.abs() * he.x + m.y_axis.y.abs() * he.y + m.z_axis.y.abs() * he.z,
@@ -82,11 +83,11 @@ impl PreparedCollider3D {
                     aabb_max: col.position + world_he,
                 };
             }
-            ColliderPrimitiveShape3D::CapsuleX { half_height, radius } => (Vec3::X * half_height, radius),
-            ColliderPrimitiveShape3D::CapsuleY { half_height, radius } => (Vec3::Y * half_height, radius),
-            ColliderPrimitiveShape3D::CapsuleZ { half_height, radius } => (Vec3::Z * half_height, radius),
+            ColliderPrimitiveShape3D::CapsuleX { half_height, radius } => (Vec3::X * half_height.max(0.0), radius),
+            ColliderPrimitiveShape3D::CapsuleY { half_height, radius } => (Vec3::Y * half_height.max(0.0), radius),
+            ColliderPrimitiveShape3D::CapsuleZ { half_height, radius } => (Vec3::Z * half_height.max(0.0), radius),
         };
-        let r_eff = radius + margin;
+        let r_eff = radius.max(0.0) + margin;
         let axis_len_sq = half_axis.length_squared();
         let inv_axis_len_sq = if axis_len_sq > 1e-8 { axis_len_sq.recip() } else { 0.0 };
         let half_extents = (col.rotation * half_axis).abs() + Vec3::splat(r_eff);
@@ -100,6 +101,19 @@ impl PreparedCollider3D {
             r_eff_sq: if r_eff > 0.0 { r_eff * r_eff } else { 0.0 },
             aabb_min: col.position - half_extents,
             aabb_max: col.position + half_extents,
+        }
+    }
+
+    #[inline]
+    fn aabb(&self) -> (Vec3, Vec3) {
+        match *self {
+            Self::Ball { center, r_eff, .. } => {
+                let ext = Vec3::splat(r_eff);
+                (center - ext, center + ext)
+            }
+            Self::Cuboid { aabb_min, aabb_max, .. } | Self::Capsule { aabb_min, aabb_max, .. } => {
+                (aabb_min, aabb_max)
+            }
         }
     }
 }
@@ -123,6 +137,7 @@ pub struct XpbdBodyState {
     pub(crate) aero_forces: Vec<Vec3>,
     pub(crate) hit_normals: Vec<Option<Vec3>>,
     pub(crate) prepared_colliders: Vec<PreparedCollider3D>,
+    pub(crate) active_colliders: Vec<usize>,
 }
 
 /// Per-step parameters passed into [`step_xpbd`].
@@ -183,11 +198,12 @@ impl XpbdBodyState {
 
     /// Total signed volume across all volume constraints.
     pub fn total_signed_volume(&self) -> f32 {
-        self.volume_constraints.iter().map(|c| {
-            tet_signed_volume(
-                self.positions[c.i0 as usize], self.positions[c.i1 as usize],
-                self.positions[c.i2 as usize], self.positions[c.i3 as usize],
-            )
+        let n = self.positions.len();
+        self.volume_constraints.iter().filter_map(|c| {
+            let (i0, i1, i2, i3) = (c.i0 as usize, c.i1 as usize, c.i2 as usize, c.i3 as usize);
+            (i0 < n && i1 < n && i2 < n && i3 < n).then(|| tet_signed_volume(
+                self.positions[i0], self.positions[i1], self.positions[i2], self.positions[i3],
+            ))
         }).sum()
     }
 
@@ -299,10 +315,63 @@ pub fn step_xpbd<F>(
     state.hit_normals.resize(n, None);
     state.prepared_colliders.clear();
     state.prepared_colliders.extend(colliders.iter().map(|c| PreparedCollider3D::from_primitive(c, margin)));
+    state.active_colliders.clear();
+    let mut q_min = Vec3::splat(f32::INFINITY);
+    let mut q_max = Vec3::splat(f32::NEG_INFINITY);
+    if !state.prepared_colliders.is_empty() {
+        let mut body_min = Vec3::splat(f32::INFINITY);
+        let mut body_max = Vec3::splat(f32::NEG_INFINITY);
+        let mut max_speed = 0.0f32;
+        let mut any_free = false;
+        for i in 0..n {
+            let p = state.positions[i];
+            if p.is_finite() {
+                body_min = body_min.min(p);
+                body_max = body_max.max(p);
+            }
+            if state.inv_masses[i] > 0.0 {
+                any_free = true;
+                let s = state.velocities[i].length();
+                if s.is_finite() {
+                    max_speed = max_speed.max(s);
+                }
+            } else {
+                let prev_target = prev_world.transform_point3(state.rest_local[i]);
+                if prev_target.is_finite() {
+                    body_min = body_min.min(prev_target);
+                    body_max = body_max.max(prev_target);
+                }
+                let target = world_mat.transform_point3(state.rest_local[i]);
+                if target.is_finite() {
+                    body_min = body_min.min(target);
+                    body_max = body_max.max(target);
+                }
+            }
+        }
+        if any_free && body_min.is_finite() && body_max.is_finite() {
+            let has_wind = params.is_cloth && (params.wind_velocity != Vec3::ZERO || params.wind_turbulence > 0.0);
+            let grav_disp = eff_gravity.length() * dt * dt;
+            let disp = if has_wind {
+                MAX_PARTICLE_SPEED * dt
+            } else {
+                (max_speed * dt + grav_disp).min(MAX_PARTICLE_SPEED * dt)
+            };
+            let pad = Vec3::splat(disp + margin + 0.5);
+            q_min = body_min - pad;
+            q_max = body_max + pad;
+            for (ci, col) in state.prepared_colliders.iter().enumerate() {
+                let (c_min, c_max) = col.aabb();
+                if aabb_overlaps(q_min, q_max, c_min, c_max) {
+                    state.active_colliders.push(ci);
+                }
+            }
+        }
+    }
 
     let mut aero_forces = std::mem::take(&mut state.aero_forces);
     let mut hit_normals = std::mem::take(&mut state.hit_normals);
     let prepared_colliders = std::mem::take(&mut state.prepared_colliders);
+    let mut active_colliders = std::mem::take(&mut state.active_colliders);
 
     for step in 0..substeps {
         let t = (step + 1) as f32 / substeps as f32;
@@ -354,7 +423,9 @@ pub fn step_xpbd<F>(
             solve_volume_constraint(&mut state.positions, &state.inv_masses, c, h);
         }
 
-        // Collide particles with analytic primitives, terrain, and optional ground plane.
+        // Project terrain and ground plane before broadphase validation so popped particles still hit colliders above them.
+        let mut sub_min = Vec3::splat(f32::INFINITY);
+        let mut sub_max = Vec3::splat(f32::NEG_INFINITY);
         for i in 0..n {
             hit_normals[i] = None;
             if state.inv_masses[i] <= 0.0 {
@@ -362,24 +433,17 @@ pub fn step_xpbd<F>(
             }
             let prev = state.prev_positions[i];
             let mut p = state.positions[i];
-            let mut normal_sum = Vec3::ZERO;
-            let mut last_normal: Option<Vec3> = None;
-
-            for col in &prepared_colliders {
-                if let Some((pushed, normal)) = project_primitive(p, col) {
-                    apply_friction(&mut p, prev, pushed, normal, friction);
-                    normal_sum += normal;
-                    last_normal = Some(normal);
-                }
+            if !p.is_finite() {
+                continue;
             }
+            let mut ground_hit = false;
             if let Some(ty) = terrain_height_fn(p.x, p.z)
                 && ty.is_finite()
                 && p.y < ty + margin
             {
                 let pushed = Vec3::new(p.x, ty + margin, p.z);
                 apply_friction(&mut p, prev, pushed, Vec3::Y, friction);
-                normal_sum += Vec3::Y;
-                last_normal = Some(Vec3::Y);
+                ground_hit = true;
             }
             if let Some(gy) = params.ground_plane_y
                 && gy.is_finite()
@@ -387,20 +451,90 @@ pub fn step_xpbd<F>(
             {
                 let pushed = Vec3::new(p.x, gy + margin, p.z);
                 apply_friction(&mut p, prev, pushed, Vec3::Y, friction);
-                normal_sum += Vec3::Y;
-                last_normal = Some(Vec3::Y);
+                ground_hit = true;
             }
             if p.is_finite() {
                 state.positions[i] = p;
-                hit_normals[i] = if let Some(fallback) = last_normal {
-                    if normal_sum.length_squared() > 1e-12 && normal_sum.is_finite() {
-                        Some(normal_sum.normalize())
-                    } else {
-                        Some(fallback)
+                if ground_hit {
+                    hit_normals[i] = Some(Vec3::Y);
+                }
+                sub_min = sub_min.min(p);
+                sub_max = sub_max.max(p);
+            }
+        }
+
+        if !prepared_colliders.is_empty() && sub_min.is_finite() && sub_max.is_finite() {
+            let outside = !q_min.is_finite()
+                || !q_max.is_finite()
+                || !aabb_contains(sub_min, q_min, q_max)
+                || !aabb_contains(sub_max, q_min, q_max);
+            if outside {
+                let grow = Vec3::splat(margin + 0.5);
+                q_min = if q_min.is_finite() { q_min.min(sub_min - grow) } else { sub_min - grow };
+                q_max = if q_max.is_finite() { q_max.max(sub_max + grow) } else { sub_max + grow };
+                active_colliders.clear();
+                for (ci, col) in prepared_colliders.iter().enumerate() {
+                    let (c_min, c_max) = col.aabb();
+                    if aabb_overlaps(q_min, q_max, c_min, c_max) {
+                        active_colliders.push(ci);
                     }
-                } else {
-                    None
-                };
+                }
+            }
+        }
+
+        // Collide particles with analytic primitives, re-enforcing terrain/ground if a primitive pushed downward.
+        if !active_colliders.is_empty() {
+            for i in 0..n {
+                if state.inv_masses[i] <= 0.0 {
+                    continue;
+                }
+                let prev = state.prev_positions[i];
+                let mut p = state.positions[i];
+                let mut normal_sum = hit_normals[i].unwrap_or(Vec3::ZERO);
+                let mut last_normal = hit_normals[i];
+                let mut hit_primitive = false;
+
+                for &ci in &active_colliders {
+                    let col = &prepared_colliders[ci];
+                    if let Some((pushed, normal)) = project_primitive(p, col) {
+                        apply_friction(&mut p, prev, pushed, normal, friction);
+                        normal_sum += normal;
+                        last_normal = Some(normal);
+                        hit_primitive = true;
+                    }
+                }
+                if hit_primitive {
+                    if let Some(ty) = terrain_height_fn(p.x, p.z)
+                        && ty.is_finite()
+                        && p.y < ty + margin
+                    {
+                        let pushed = Vec3::new(p.x, ty + margin, p.z);
+                        apply_friction(&mut p, prev, pushed, Vec3::Y, friction);
+                        normal_sum += Vec3::Y;
+                        last_normal = Some(Vec3::Y);
+                    }
+                    if let Some(gy) = params.ground_plane_y
+                        && gy.is_finite()
+                        && p.y < gy + margin
+                    {
+                        let pushed = Vec3::new(p.x, gy + margin, p.z);
+                        apply_friction(&mut p, prev, pushed, Vec3::Y, friction);
+                        normal_sum += Vec3::Y;
+                        last_normal = Some(Vec3::Y);
+                    }
+                }
+                if p.is_finite() {
+                    state.positions[i] = p;
+                    hit_normals[i] = if let Some(fallback) = last_normal {
+                        if normal_sum.length_squared() > 1e-12 && normal_sum.is_finite() {
+                            Some(normal_sum.normalize())
+                        } else {
+                            Some(fallback)
+                        }
+                    } else {
+                        None
+                    };
+                }
             }
         }
 
@@ -428,6 +562,7 @@ pub fn step_xpbd<F>(
     state.aero_forces = aero_forces;
     state.hit_normals = hit_normals;
     state.prepared_colliders = prepared_colliders;
+    state.active_colliders = active_colliders;
     state.last_world_matrix = world_mat;
 }
 
@@ -438,6 +573,10 @@ fn solve_distance_constraint(
     h: f32,
 ) {
     let (a, b) = (c.a as usize, c.b as usize);
+    let n = positions.len().min(inv_masses.len());
+    if a >= n || b >= n {
+        return;
+    }
     let w1 = inv_masses[a];
     let w2 = inv_masses[b];
     let w_sum = w1 + w2;
@@ -471,6 +610,10 @@ fn solve_volume_constraint(
     h: f32,
 ) {
     let (i0, i1, i2, i3) = (c.i0 as usize, c.i1 as usize, c.i2 as usize, c.i3 as usize);
+    let n = positions.len().min(inv_masses.len());
+    if i0 >= n || i1 >= n || i2 >= n || i3 >= n {
+        return;
+    }
     let (w0, w1, w2, w3) = (inv_masses[i0], inv_masses[i1], inv_masses[i2], inv_masses[i3]);
     let (p0, p1, p2, p3) = (positions[i0], positions[i1], positions[i2], positions[i3]);
     let e1 = p1 - p0;
@@ -502,8 +645,12 @@ fn accumulate_cloth_wind(
     out_forces: &mut [Vec3],
 ) {
     let turb = turbulence.max(0.0);
+    let n = positions.len().min(velocities.len()).min(out_forces.len());
     for tri in indices.chunks_exact(3) {
         let (i0, i1, i2) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+        if i0 >= n || i1 >= n || i2 >= n {
+            continue;
+        }
         let p0 = positions[i0];
         let p1 = positions[i1];
         let p2 = positions[i2];
@@ -534,6 +681,13 @@ fn accumulate_cloth_wind(
             out_forces[i2] += share;
         }
     }
+}
+
+#[inline]
+fn aabb_overlaps(a_min: Vec3, a_max: Vec3, b_min: Vec3, b_max: Vec3) -> bool {
+    a_min.x <= b_max.x && a_max.x >= b_min.x
+        && a_min.y <= b_max.y && a_max.y >= b_min.y
+        && a_min.z <= b_max.z && a_max.z >= b_min.z
 }
 
 #[inline]
@@ -655,4 +809,47 @@ fn clamp_speed(v: Vec3) -> Vec3 {
 fn fallback_tangent(normal: Vec3) -> Vec3 {
     let ref_axis = if normal.y.abs() < 0.9 { Vec3::Y } else { Vec3::X };
     normal.cross(ref_axis).normalize_or_zero()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ColliderPrimitiveShape3D;
+    use me_ecs::Entity;
+
+    #[test]
+    fn ground_plane_popout_beyond_initial_pad_still_collides_with_collider_above() {
+        let mut state = XpbdBodyState {
+            rest_local: vec![Vec3::ZERO],
+            positions: vec![Vec3::new(0.25, -10.0, 0.0)],
+            prev_positions: vec![Vec3::new(0.25, -10.0, 0.0)],
+            velocities: vec![Vec3::ZERO],
+            inv_masses: vec![1.0],
+            last_world_matrix: Mat4::IDENTITY,
+            ..Default::default()
+        };
+        let params = XpbdStepParams {
+            substeps: 1,
+            damping: 0.0,
+            gravity_scale: 0.0,
+            wind_velocity: Vec3::ZERO,
+            wind_turbulence: 0.0,
+            friction: 0.0,
+            restitution: 0.0,
+            collision_margin: 0.05,
+            ground_plane_y: Some(0.0),
+            is_cloth: false,
+        };
+        let ball = ColliderPrimitive3D {
+            entity: Entity::PLACEHOLDER,
+            position: Vec3::new(0.0, 0.05, 0.0),
+            rotation: Quat::IDENTITY,
+            shape: ColliderPrimitiveShape3D::Ball { radius: 0.5 },
+        };
+        step_xpbd(&mut state, &params, Mat4::IDENTITY, Vec3::ZERO, &[ball], |_, _| None, 1.0 / 60.0);
+        // Popped from y = -10.0 to y = 0.05, which sits inside the ball (r_eff = 0.55) at (0, 0.05, 0).
+        let dist = state.positions[0].distance(ball.position);
+        assert!(dist >= 0.549, "particle must be pushed out of ball above ground plane, got dist={dist}, pos={:?}", state.positions[0]);
+        assert!(state.positions[0].x > 0.5, "particle must be pushed sideways out of ball, got {:?}", state.positions[0]);
+    }
 }

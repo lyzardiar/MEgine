@@ -9,7 +9,7 @@ mod tests;
 
 impl PhysicsWorld2D {
     pub(super) fn apply_constant_forces(&mut self, world: &mut World, dt: f32) {
-        if !super::has_live_component::<ConstantForce2D>(world) { return; }
+        if !crate::has_live_component::<ConstantForce2D>(world) { return; }
         let mut query = world.query::<(Entity, &ConstantForce2D)>();
         for (entity, config) in query.iter(world) {
             if !config.enabled { continue; }
@@ -29,7 +29,7 @@ impl PhysicsWorld2D {
             let angular = if lock_rotation {
                 Ok(0.0)
             } else {
-                checked_impulse(f64::from(config.torque) * f64::from(dt), body.mass_properties().effective_world_inv_inertia, body.angvel())
+                checked_impulse(f64::from(config.torque) * f64::from(dt), body.mass_properties().effective_world_inv_inertia, body.angvel(), false)
             };
             if let Ok(impulse) = angular && impulse != 0.0 { body.apply_torque_impulse(impulse, true); }
 
@@ -57,21 +57,29 @@ fn linear_impulse(body: &RigidBody, config: ConstantForce2D, angle: f64, dt: f64
     let tolerance = 8.0 * f64::EPSILON * (wx.abs().max(wy.abs()) + lx.abs().max(ly.abs()));
     let impulse = |force: f64| if force.abs() <= tolerance { 0.0 } else { force * dt };
     let velocity = body.linvel();
-    Ok(Vec2::new(checked_impulse(impulse(wx + (cos * lx - sin * ly)), inverse.x, velocity.x)?,
-        checked_impulse(impulse(wy + (sin * lx + cos * ly)), inverse.y, velocity.y)?))
+    Ok(Vec2::new(checked_impulse(impulse(wx + (cos * lx - sin * ly)), inverse.x, velocity.x, false)?,
+        checked_impulse(impulse(wy + (sin * lx + cos * ly)), inverse.y, velocity.y, false)?))
 }
 
 fn responds(inverse: f32) -> bool { inverse.is_finite() && inverse > 0.0 }
 
-fn checked_impulse(impulse: f64, inverse: f32, velocity: f32) -> Result<f32, ()> {
-    if impulse == 0.0 { return Ok(0.0); }
-    if !impulse.is_finite() || impulse.abs() > f64::from(f32::MAX) { return Err(()); }
-    if !responds(inverse) { return Ok(0.0); }
+pub(super) fn checked_impulse(impulse: f64, inverse: f32, velocity: f32, clamp_drag: bool) -> Result<f32, ()> {
+    if impulse == 0.0 || !responds(inverse) { return Ok(0.0); }
+    let limit = f64::from(f32::MAX);
+    if !impulse.is_finite() || impulse.abs() > limit { return Err(()); }
     let delta = impulse * f64::from(inverse);
     let result = f64::from(velocity) + delta;
-    let impulse = impulse as f32;
+    if !result.is_finite() || delta.abs() > limit || result.abs() > limit { return Err(()); }
+    let impulse = if clamp_drag {
+        // Rounded mass and inverse mass may not multiply to exactly one in the solver.
+        let stop = -f64::from(velocity) / f64::from(inverse);
+        let mut limited = impulse.clamp(stop.min(0.0), stop.max(0.0)) as f32;
+        if f64::from(limited).abs() > stop.abs() { limited = f32::from_bits(limited.to_bits() - 1); }
+        limited
+    } else {
+        impulse as f32
+    };
     let applied_delta = impulse * inverse;
-    let limit = f64::from(f32::MAX);
-    if !result.is_finite() || delta.abs() > limit || result.abs() > limit || !(velocity + applied_delta).is_finite() { return Err(()); }
-    Ok(if applied_delta == 0.0 { 0.0 } else { impulse })
+    if !(velocity + applied_delta).is_finite() { return Err(()); }
+    Ok(if applied_delta == 0.0 || velocity + applied_delta == velocity && clamp_drag { 0.0 } else { impulse })
 }

@@ -10,7 +10,7 @@ use crate::{
     },
     transforms2d::{HierarchyTransform, TransformFrame, hierarchy_transform},
 };
-use me_ecs::{Component, Entity, HierarchyOrder, LocalTransform, Or, With, World};
+use me_ecs::{Entity, HierarchyOrder, LocalTransform, Or, With, World};
 use rapier2d::prelude::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -66,29 +66,15 @@ pub(super) struct JointState {
 }
 
 impl JointState {
+    pub(super) fn has_active_joints(&self) -> bool { !self.entity_to_joints.is_empty() }
     pub(super) fn blocks_contacts(&self, pair: SolidEntityPair) -> bool { self.blocked_contacts.contains(&pair) }
-}
-
-macro_rules! joint_handle_getters_2d {
-    ($($method:ident => $kind:ident),* $(,)?) => {
-        $(pub fn $method(&self, entity: Entity) -> Option<ImpulseJointHandle> {
-            self.joint_handle((entity, JointKind2D::$kind))
-        })*
-    };
-}
-
-macro_rules! set_missing_connected_body_2d {
-    ($world:expr, $owner:expr, $kind:expr, $missing:expr, $($variant:ident => $ty:ty),* $(,)?) => {
-        match $kind {
-            $(JointKind2D::$variant => if let Some(mut j) = $world.get_mut::<$ty>($owner) { j.connected_body = $missing; })*
-        }
-    };
 }
 
 impl PhysicsWorld2D {
     pub fn joint_count(&self) -> usize { self.impulse_joint_set.len() }
 
-    joint_handle_getters_2d! {
+    crate::reflect_macros::joint_handle_getters! {
+        JointKind2D;
         fixed_joint_handle => Fixed,
         hinge_joint_handle => Hinge,
         distance_joint_handle => Distance,
@@ -152,11 +138,7 @@ impl PhysicsWorld2D {
 
     /// Resolve desired joints and drop invalid edges before any attached body can be removed.
     pub(super) fn prepare_joints(&mut self, world: &mut World, hierarchy: &mut HashMap<Entity, HierarchyTransform>) -> Vec<PendingJoint> {
-        if !has_joint::<FixedJoint2D>(world)
-            && !has_joint::<HingeJoint2D>(world)
-            && !has_joint::<DistanceJoint2D>(world)
-            && !has_joint::<SpringJoint2D>(world)
-            && !has_joint::<PrismaticJoint2D>(world)
+        if !has_any_joint_2d(world)
             && self.joints.entity_to_joints.is_empty()
             && self.joints.diagnostics.is_empty()
         {
@@ -277,10 +259,12 @@ impl PhysicsWorld2D {
     }
 }
 
-fn has_joint<T: Component>(world: &World) -> bool {
-    let archetypes = world.archetypes();
-    world.component_id::<T>().and_then(|id| archetypes.component_index().get(&id))
-        .is_some_and(|matching| matching.keys().any(|&id| !archetypes[id].is_empty()))
+pub(super) fn has_any_joint_2d(world: &World) -> bool {
+    crate::has_live_component::<FixedJoint2D>(world)
+        || crate::has_live_component::<HingeJoint2D>(world)
+        || crate::has_live_component::<DistanceJoint2D>(world)
+        || crate::has_live_component::<SpringJoint2D>(world)
+        || crate::has_live_component::<PrismaticJoint2D>(world)
 }
 
 fn resolve_joint(
@@ -297,7 +281,7 @@ fn resolve_joint(
     if target == owner { warn(JointSelfConnection); return None; }
     if world.get_entity(target).is_err() {
         let missing = RuntimeBodyBinding::Missing(stable_id);
-        set_missing_connected_body_2d!(world, owner, kind, missing,
+        crate::reflect_macros::set_missing_connected_body!(world, owner, JointKind2D, kind, missing,
             Fixed => FixedJoint2D,
             Hinge => HingeJoint2D,
             Distance => DistanceJoint2D,

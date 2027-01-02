@@ -1,9 +1,9 @@
 use super::{BodyBinding, PhysicsWorld2D};
-use crate::{PhysicsEvents2D, RigidBody2D, transforms2d::{HierarchyTransform, TransformFrame, hierarchy_transform}};
+use crate::{BodyKind, PhysicsEvents2D, RigidBody2D, events2d::order_key, transforms2d::{HierarchyTransform, TransformFrame, hierarchy_transform_with_path}};
 use me_base::Vec2;
 use me_ecs::{Entity, LocalTransform, On, ParentEntity, Remove, ResMut, World};
 use rapier2d::prelude::{Pose, RigidBody};
-use std::{collections::HashMap, f32::consts::{PI, TAU}};
+use std::f32::consts::{PI, TAU};
 
 /// Rapier's committed world XY position and rotation around +Z, in radians.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -149,6 +149,7 @@ impl PhysicsWorld2D {
         let Some(binding) = self.entity_to_body.get_mut(&entity) else { return false; };
         if !self.rigid_body_set[binding.handle].is_enabled() { return false; }
         binding.display.pending_reset = Some(Pose::new(pose.position, pose.angle));
+        self.sync_cache.record_pending_reset(entity);
         true
     }
 
@@ -163,14 +164,25 @@ impl PhysicsWorld2D {
     }
 
     pub(super) fn record_display_samples(&mut self, world: &World, advance: bool) {
-        let mut hierarchy = HashMap::new();
-        for (&entity, binding) in &mut self.entity_to_body {
-            let node = hierarchy_transform(world, entity, &mut hierarchy);
-            if binding.track_display_parents(world, entity, node).is_some() {
-                binding.display.record(&self.rigid_body_set[binding.handle], advance, &mut self.display_revision);
+        let mut hierarchy = std::mem::take(&mut self.scratch.hierarchy);
+        let mut path = std::mem::take(&mut self.scratch.hierarchy_path);
+        let mut entities = std::mem::take(&mut self.scratch.display_entities);
+        hierarchy.clear();
+        entities.clear();
+        entities.extend(self.entity_to_body.keys().copied());
+        me_base::sort::sort_unstable_by_key(&mut entities, |&entity| order_key(&self.orders, entity));
+        for &entity in &entities {
+            if let Some(binding) = self.entity_to_body.get_mut(&entity) {
+                let node = hierarchy_transform_with_path(world, entity, &mut hierarchy, &mut path);
+                if binding.track_display_parents(world, entity, node).is_some() {
+                    binding.display.record(&self.rigid_body_set[binding.handle], advance, &mut self.display_revision);
+                }
+                binding.display.writeback_reset = false;
             }
-            binding.display.writeback_reset = false;
         }
+        self.scratch.hierarchy = hierarchy;
+        self.scratch.hierarchy_path = path;
+        self.scratch.display_entities = entities;
     }
 }
 
@@ -178,13 +190,44 @@ impl PhysicsWorld2D {
 pub fn refresh_display_bindings(world: &mut World) {
     world.resource_scope(|world, mut physics: me_ecs::Mut<PhysicsWorld2D>| {
         let physics = &mut *physics;
-        let mut hierarchy = HashMap::new();
-        for (&entity, binding) in &mut physics.entity_to_body {
+        if physics.entity_to_body.is_empty() {
+            return;
+        }
+        let mut hierarchy = std::mem::take(&mut physics.scratch.hierarchy);
+        let mut path = std::mem::take(&mut physics.scratch.hierarchy_path);
+        let mut entities = std::mem::take(&mut physics.scratch.display_entities);
+        hierarchy.clear();
+        entities.clear();
+        entities.extend(physics.entity_to_body.keys().copied());
+        me_base::sort::sort_unstable_by_key(&mut entities, |&entity| order_key(&physics.orders, entity));
+
+        let tick_window = physics.sync_cache.display_epoch.check(world);
+        let (parents_clean, rb_id, local_id) = if let Some((cmp, this)) = tick_window {
+            let local_id = world.component_id::<LocalTransform>();
+            let clean = physics.sync_cache.epoch.initialized
+                && !physics.sync_cache.parents_or_ancestors_dirty(world, cmp, this);
+            (clean, world.component_id::<RigidBody2D>(), local_id)
+        } else {
+            (false, None, None)
+        };
+
+        for &entity in &entities {
+            let Some(binding) = physics.entity_to_body.get_mut(&entity) else { continue; };
+            if parents_clean
+                && binding.config.kind == BodyKind::Fixed
+                && binding.display.sample.is_some()
+                && let Some((cmp, this)) = tick_window
+                && let Ok(er) = world.get_entity(entity)
+                && rb_id.is_some_and(|id| er.get_change_ticks_by_id(id).is_some_and(|t| !t.is_changed(cmp, this)))
+                && local_id.is_some_and(|id| er.get_change_ticks_by_id(id).is_some_and(|t| !t.is_changed(cmp, this)))
+            {
+                continue;
+            }
             let Some(config) = world.get::<RigidBody2D>(entity).filter(|config| config.enabled && config.kind == binding.config.kind) else {
                 binding.display = BodyDisplayHistory::default();
                 continue;
             };
-            let node = hierarchy_transform(world, entity, &mut hierarchy);
+            let node = hierarchy_transform_with_path(world, entity, &mut hierarchy, &mut path);
             if !world.get::<LocalTransform>(entity).is_some_and(|local| TransformFrame::new(node.matrix, local).valid_scale()) {
                 binding.display = BodyDisplayHistory::default();
                 continue;
@@ -197,6 +240,10 @@ pub fn refresh_display_bindings(world: &mut World) {
                 binding.display.collapse(sample.current, &mut physics.display_revision);
             }
         }
+        physics.sync_cache.display_epoch.record(world, world.read_change_tick());
+        physics.scratch.hierarchy = hierarchy;
+        physics.scratch.hierarchy_path = path;
+        physics.scratch.display_entities = entities;
     });
 }
 

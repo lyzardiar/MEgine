@@ -165,6 +165,7 @@ fn rotation_changed(a: Quat, b: Quat) -> bool {
 pub(crate) fn local_from_pose(mut local: LocalTransform, pose: Pose, frame: TransformFrame3D, parent: TransformFrame3D) -> Option<LocalTransform> {
     if !pose_changed(frame.pose(), pose) { return None; }
     let inverse = parent.matrix.inverse();
+    if !inverse.is_finite() { return None; }
     let position = inverse.transform_point3(pose.translation);
     // Invert the same orthogonalization under nonuniform or mirrored parents.
     let (rotation, _) = orthogonal_frame(Vec3::AXES.map(|axis| inverse.transform_vector3(pose.rotation * axis)), Vec3::ONE)?;

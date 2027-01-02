@@ -88,7 +88,7 @@ impl PhysicsWorld2D {
             self.buoyancy_reports.push(BuoyancyStepReport2D { step: self.fixed_steps + 1, ..Default::default() });
         }
         if !dt.is_finite() || dt <= 0.0 { return; }
-        if !self.buoyancy_capture_enabled && !super::has_live_component::<BuoyancyEffector2D>(world) { return; }
+        if !self.buoyancy_capture_enabled && !crate::has_live_component::<BuoyancyEffector2D>(world) { return; }
 
         let mut hierarchy = std::mem::take(&mut self.scratch.buoyancy_hierarchy);
         hierarchy.clear();
@@ -225,22 +225,7 @@ impl Loads {
 fn drag_fraction(scaled_rate: f64) -> f64 { scaled_rate / (1.0 + scaled_rate) }
 
 fn checked_axis(impulse: f64, velocity: f32, inverse: f32, drag_only: bool) -> Option<f32> {
-    if inverse <= 0.0 || impulse == 0.0 { return Some(0.0); }
-    let limit = f64::from(f32::MAX);
-    let predicted = f64::from(velocity) + impulse * f64::from(inverse);
-    if !impulse.is_finite() || impulse.abs() > limit || !predicted.is_finite() || predicted.abs() > limit { return None; }
-    let mut impulse = if drag_only {
-        // The rounded mass and inverse mass may not multiply to exactly one in the solver.
-        let stop = -f64::from(velocity) / f64::from(inverse);
-        let mut limited = impulse.clamp(stop.min(0.0), stop.max(0.0)) as f32;
-        if f64::from(limited).abs() > stop.abs() { limited = f32::from_bits(limited.to_bits() - 1); }
-        limited
-    } else {
-        impulse as f32
-    };
-    let result = velocity + impulse * inverse;
-    if result == velocity { impulse = 0.0; }
-    result.is_finite().then_some(impulse)
+    super::constant_force::checked_impulse(impulse, inverse, velocity, drag_only).ok()
 }
 
 fn order(world: &World, entity: Entity) -> (u32, u64) {

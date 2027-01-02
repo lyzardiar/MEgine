@@ -66,14 +66,18 @@ pub(crate) fn remove_collider_publication(mut world: DeferredWorld<'_>, context:
 }
 
 impl PhysicsWorld2D {
-    pub(super) fn unpublish_removed_colliders(&mut self, world: &World, events: &mut PhysicsEvents2D) {
+    pub(super) fn unpublish_removed_colliders(&mut self, world: &World, events: &mut PhysicsEvents2D) -> bool {
         let mut removed: Vec<_> = self.ignored_collisions.removed_components.drain().collect();
+        if removed.is_empty() {
+            return false;
+        }
         me_base::sort::sort_by_key(&mut removed, |&entity| order_key(&self.orders, entity));
         for entity in removed {
             if let Some(binding) = self.entity_to_colliders.get_mut(&entity).and_then(|bindings| bindings.remove(&ColliderSlot::Single)) {
                 self.remove_collider(world, binding.handle, None, events);
             }
         }
+        true
     }
 
     pub fn get_collider_ref_2d(&self, world: &World, entity: Entity) -> Option<ColliderRef2D> {
@@ -97,8 +101,12 @@ impl PhysicsWorld2D {
             // Synchronization revokes requests from unpublished endpoints before this drain.
             if ignore { state.active.insert(pair); } else { state.active.remove(&pair); }
         }
-        let handles = |reference: ColliderRef2D| self.entity_to_colliders[&reference.0][&ColliderSlot::Single].handle;
-        let next: HashSet<_> = state.active.iter().map(|&(a, b)| pair_key(handles(a), handles(b))).collect();
+        let handle = |reference: ColliderRef2D| {
+            self.entity_to_colliders.get(&reference.0)?.get(&ColliderSlot::Single).map(|binding| binding.handle)
+        };
+        let next: HashSet<_> = state.active.iter().filter_map(|&(a, b)| {
+            Some(pair_key(handle(a)?, handle(b)?))
+        }).collect();
         if next == state.handles { return; }
         for &pair in next.difference(&state.handles) {
             self.overlaps.close_pair(pair, &self.orders, events);
