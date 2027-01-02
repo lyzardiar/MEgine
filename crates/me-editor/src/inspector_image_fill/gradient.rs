@@ -10,6 +10,7 @@ use winit::{event::{ElementState, MouseButton}, keyboard::KeyCode};
 mod ui;
 pub(crate) mod text;
 pub(crate) use ui::{build, picker_channel, picker_footer};
+#[cfg(any(test, feature = "qa-harness"))]
 #[path = "gradient_probe.rs"]
 pub(crate) mod probe;
 

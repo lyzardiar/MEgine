@@ -188,6 +188,7 @@ impl CanvasInputFields {
 
     pub fn focused(&self) -> Option<Entity> { self.focus.as_ref().map(|state| state.receiver.entity) }
 
+    #[cfg(any(test, feature = "devtools-probes"))]
     pub(crate) fn replay_edit_state(&self, entity: Entity, text: &str) -> (Option<usize>, String) {
         let Some(focus) = self.focus.as_ref().filter(|focus| focus.receiver.entity == entity) else { return (None, String::new()); };
         let display = focus.edit.display(text, me_ui::text_edit::InputContentType::Standard, false);

@@ -148,6 +148,7 @@ impl NativePauseFrame<'_> {
     }
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 pub(crate) fn advance_clock_frame(state: &mut EditorState, app: &mut App, now: Instant, tick: impl FnOnce(&mut EditorState, &mut App, f32)) {
     advance_clock_frame_with_edit(state, app, now, tick, App::tick_edit_only);
 }

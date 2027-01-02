@@ -392,6 +392,7 @@ pub(crate) fn invalidated(drag: &RectDrag, state: &EditorState, app: &mut App, v
     }
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 pub(crate) fn update(drag: &mut RectDrag, cursor: [f32; 2], shift: bool, snap: bool, state: &EditorState, app: &mut App, viewport: Option<UiRect>) -> bool {
     update_with_alt(drag, cursor, shift, snap, false, state, app, viewport)
 }

@@ -147,6 +147,7 @@ pub(crate) fn clip_view(app: &App, state: &EditorState, clip: &Clip) -> ClipView
     }
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 pub(crate) fn active_listeners(app: &App) -> Vec<Entity> {
     let listener = me_scene::resolve_scene_audio_listener(&app.world);
     listener.active.into_iter().chain(listener.conflicts).collect()

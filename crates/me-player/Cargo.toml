@@ -9,6 +9,7 @@ description = "MEngine v2 Layer-5 Windows desktop player (windowed DX12 + headle
 [features]
 canvas-layout-replay = ["me-ui-bridge/canvas-layout-replay"]
 lan = ["me-script/lan"]
+qa-harness = ["me-scene/render-evidence", "me-ui-bridge/devtools-probes", "me-ui-bridge/legacy-scene-import", "me-physics/qa-harness", "me-scene-importer/qa-harness"]
 
 [dependencies]
 accesskit = { workspace = true, features = ["serde"] }
@@ -29,7 +30,7 @@ me-scene = { workspace = true, default-features = true }
 me-scene-importer.workspace = true
 me-script = { workspace = true, default-features = true }
 me-ui = { workspace = true, default-features = true }
-me-ui-bridge = { workspace = true, default-features = true, features = ["legacy-scene-import"] }
+me-ui-bridge = { workspace = true, default-features = true }
 me-vfx = { workspace = true, default-features = true }
 image = { workspace = true, features = ["png", "jpeg", "hdr", "tga", "webp"] }
 ron.workspace = true
@@ -40,3 +41,9 @@ tracing.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 accesskit_winit = { version = "=0.34.2", default-features = false, features = ["rwh_06"] }
+
+[dev-dependencies]
+me-scene = { workspace = true, features = ["render-evidence"] }
+me-ui-bridge = { workspace = true, features = ["devtools-probes", "legacy-scene-import"] }
+me-physics = { workspace = true, features = ["qa-harness"] }
+me-scene-importer = { workspace = true, features = ["qa-harness"] }

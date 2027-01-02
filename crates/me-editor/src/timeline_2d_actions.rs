@@ -27,7 +27,9 @@ pub(crate) use clip_disk::{dirty_clips, load_clip, save_clip_document};
 use clip_disk::save_clip;
 pub(crate) use commands::{command, key, commit_field, drop_entity, drop_motion, pick_entries, begin_pointer, move_pointer, finish_pointer, PointerDrag, source_path};
 pub(crate) use commands::{open_picker, focus_field, paginate_by};
-pub(crate) use preview::{pose, advance, begin_fixed_runtime, begin_play, end_play, refresh_diagnostics, refresh_shared_parts, render_app, image_fill_amount};
+pub(crate) use preview::{pose, advance, begin_play, end_play, refresh_diagnostics, refresh_shared_parts, render_app, image_fill_amount};
+#[cfg(any(test, feature = "qa-harness"))]
+pub(crate) use preview::begin_fixed_runtime;
 
 use crate::state::{EditorState, FocusPanel};
 use me_anim::anim2d::{AnimationClip2D, ClipRef, TrackProperty2D, TrackValue2D};
@@ -78,6 +80,7 @@ impl<T: Clone> History<T> {
         self.revision = Self::next_revision();
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub fn lengths(&self) -> (usize, usize) { (self.undo.len(), self.redo.len()) }
 
     pub(crate) fn revision(&self) -> u64 { self.revision }

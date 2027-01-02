@@ -40,6 +40,7 @@ use composite::CompositeState;
 pub use composite::{CompositeIssue2D, CompositeMemberStatus2D, CompositeSnapshot2D};
 pub use buoyancy_effector::{BuoyancyBodySample2D, BuoyancyImmersionSample2D, BuoyancyStepReport2D};
 pub use collider_distance2d::{ColliderDistance2D, ColliderDistanceRef2D};
+#[cfg(any(test, feature = "qa-harness"))]
 #[doc(hidden)]
 pub use collider_distance2d::replay as collider_distance_replay;
 pub use contacts::{ContactPoint2D, ContactQuery2D};

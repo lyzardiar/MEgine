@@ -14,6 +14,7 @@ pub(super) struct BlendPose {
 }
 
 impl BlendPose {
+    #[cfg(all(not(target_arch = "wasm32"), any(test, feature = "devtools-probes")))]
     pub(super) fn frozen_source(&self) -> &[AnimationWrite2D] { &self.frozen }
 
     pub fn publish(&mut self, pose: &mut AnimationPose2D, world: &World, owner: Entity, player: &AnimationPlayer2D,

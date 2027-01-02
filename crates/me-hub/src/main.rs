@@ -7,7 +7,9 @@ mod cache_tx;
 mod cli;
 mod diagnostics_view;
 mod engine_package;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_ui;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_cache_ui;
 mod install;
 mod launch_runner;
@@ -56,42 +58,18 @@ fn run() -> Result<ExitCode, launch_runner::Failure> {
         println!("{}", cli::USAGE);
         return Ok(ExitCode::SUCCESS);
     }
-    if args.first().is_some_and(|arg| arg == "--verify-hub-binding-ui") {
-        let invalid = || cli::error("usage: me-hub --state-dir DIR --verify-hub-binding-ui FROM-INSTALL TO-INSTALL OUTPUT-DIR");
-        let [_, from, to, output] = args.as_slice() else { return Err(invalid().into()); };
-        if !explicit_state || args[1..].iter().any(|arg| arg.is_empty() || arg.to_string_lossy().starts_with("--")) { return Err(invalid().into()); }
-        headless_ui::verify_binding(store, from.as_ref(), to.as_ref(), output.as_ref())?;
-        return Ok(ExitCode::SUCCESS);
+    #[cfg(any(test, feature = "qa-harness"))]
+    if let Some(code) = dispatch_qa(&store, explicit_state, &args)? {
+        return Ok(code);
     }
-    if args.first().is_some_and(|arg| arg == "--verify-hub-pinning-ui") {
-        let invalid = || cli::error("usage: me-hub --state-dir DIR --verify-hub-pinning-ui DIR");
-        let [_, output] = args.as_slice() else { return Err(invalid().into()); };
-        if !explicit_state || output.is_empty() || output.to_string_lossy().starts_with("--") { return Err(invalid().into()); }
-        headless_ui::verify_pinning(store, std::path::Path::new(output))?;
-        return Ok(ExitCode::SUCCESS);
-    }
-    if args.first().is_some_and(|arg| arg == "--verify-hub-cache-ui") {
-        let [_, output] = args.as_slice() else { return Err(cli::error("--verify-hub-cache-ui requires an output directory").into()); };
-        if output.is_empty() || output.to_string_lossy().starts_with("--") { return Err(cli::error("--verify-hub-cache-ui requires an output directory").into()); }
-        headless_cache_ui::verify(store, std::path::Path::new(output))?;
-        return Ok(ExitCode::SUCCESS);
-    }
-    if args.first().is_some_and(|arg| arg == "--verify-hub-offline-ui") {
-        let invalid = || cli::error("--verify-hub-offline-ui requires a package path and an output directory");
-        let [_, package, output] = args.as_slice() else { return Err(invalid().into()); };
-        if [package, output].iter().any(|arg| arg.is_empty() || arg.to_string_lossy().starts_with("--")) { return Err(invalid().into()); }
-        headless_ui::verify_offline(store, std::path::Path::new(package), std::path::Path::new(output))?;
-        return Ok(ExitCode::SUCCESS);
-    }
-    if let Some(command) = args.first().and_then(|arg| arg.to_str()).filter(|arg| matches!(*arg, "--verify-hub-ui" | "ui-selfcheck")) {
-        let output = match (command, args.as_slice()) {
-            ("--verify-hub-ui", [_, output]) if output != "--output-dir" => output,
-            ("--verify-hub-ui", [_, flag, output]) if flag == "--output-dir" => output,
-            ("ui-selfcheck", [_, flag, output]) if flag == "--out-dir" && !output.to_string_lossy().starts_with("--") => output,
-            _ => return Err(cli::error(format!("{command} requires an output directory")).into()),
-        };
-        headless_ui::verify(store, std::path::Path::new(output))?;
-        return Ok(ExitCode::SUCCESS);
+    #[cfg(not(any(test, feature = "qa-harness")))]
+    if let Some(flag) = args
+        .first()
+        .and_then(|arg| arg.to_str())
+        .filter(|arg| arg.starts_with("--verify-hub-") || *arg == "ui-selfcheck")
+    {
+        eprintln!("error: '{flag}' requires building me-hub with `--features qa-harness`");
+        return Ok(ExitCode::from(2));
     }
     if args.is_empty() {
         #[cfg(windows)]
@@ -101,4 +79,46 @@ fn run() -> Result<ExitCode, launch_runner::Failure> {
         return Ok(ExitCode::SUCCESS);
     }
     cli::execute(&store, &args)
+}
+
+#[cfg(any(test, feature = "qa-harness"))]
+fn dispatch_qa(store: &Store, explicit_state: bool, args: &[OsString]) -> Result<Option<ExitCode>, launch_runner::Failure> {
+    if args.first().is_some_and(|arg| arg == "--verify-hub-binding-ui") {
+        let invalid = || cli::error("usage: me-hub --state-dir DIR --verify-hub-binding-ui FROM-INSTALL TO-INSTALL OUTPUT-DIR");
+        let [_, from, to, output] = args else { return Err(invalid().into()); };
+        if !explicit_state || args[1..].iter().any(|arg| arg.is_empty() || arg.to_string_lossy().starts_with("--")) { return Err(invalid().into()); }
+        headless_ui::verify_binding(store.clone(), from.as_ref(), to.as_ref(), output.as_ref())?;
+        return Ok(Some(ExitCode::SUCCESS));
+    }
+    if args.first().is_some_and(|arg| arg == "--verify-hub-pinning-ui") {
+        let invalid = || cli::error("usage: me-hub --state-dir DIR --verify-hub-pinning-ui DIR");
+        let [_, output] = args else { return Err(invalid().into()); };
+        if !explicit_state || output.is_empty() || output.to_string_lossy().starts_with("--") { return Err(invalid().into()); }
+        headless_ui::verify_pinning(store.clone(), std::path::Path::new(output))?;
+        return Ok(Some(ExitCode::SUCCESS));
+    }
+    if args.first().is_some_and(|arg| arg == "--verify-hub-cache-ui") {
+        let [_, output] = args else { return Err(cli::error("--verify-hub-cache-ui requires an output directory").into()); };
+        if output.is_empty() || output.to_string_lossy().starts_with("--") { return Err(cli::error("--verify-hub-cache-ui requires an output directory").into()); }
+        headless_cache_ui::verify(store.clone(), std::path::Path::new(output))?;
+        return Ok(Some(ExitCode::SUCCESS));
+    }
+    if args.first().is_some_and(|arg| arg == "--verify-hub-offline-ui") {
+        let invalid = || cli::error("--verify-hub-offline-ui requires a package path and an output directory");
+        let [_, package, output] = args else { return Err(invalid().into()); };
+        if [package, output].iter().any(|arg| arg.is_empty() || arg.to_string_lossy().starts_with("--")) { return Err(invalid().into()); }
+        headless_ui::verify_offline(store.clone(), std::path::Path::new(package), std::path::Path::new(output))?;
+        return Ok(Some(ExitCode::SUCCESS));
+    }
+    if let Some(command) = args.first().and_then(|arg| arg.to_str()).filter(|arg| matches!(*arg, "--verify-hub-ui" | "ui-selfcheck")) {
+        let output = match (command, args) {
+            ("--verify-hub-ui", [_, output]) if output != "--output-dir" => output,
+            ("--verify-hub-ui", [_, flag, output]) if flag == "--output-dir" => output,
+            ("ui-selfcheck", [_, flag, output]) if flag == "--out-dir" && !output.to_string_lossy().starts_with("--") => output,
+            _ => return Err(cli::error(format!("{command} requires an output directory")).into()),
+        };
+        headless_ui::verify(store.clone(), std::path::Path::new(output))?;
+        return Ok(Some(ExitCode::SUCCESS));
+    }
+    Ok(None)
 }

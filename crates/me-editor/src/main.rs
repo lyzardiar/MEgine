@@ -19,7 +19,9 @@ mod audio_mixer_panel;
 mod audio_mixer_processing;
 mod audio_mixer_reverb;
 mod inspector_audio_routing;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_audio_mixer;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_spatial_audio;
 mod animator_skin3d_ext;
 mod asset_cache;
@@ -56,7 +58,9 @@ mod localization_settings_ui;
 mod localization_table_ui;
 mod localization_ui;
 mod font_watcher;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_font_assets;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_localization;
 mod localization_preview;
 mod inspector_font_ui;
@@ -65,56 +69,99 @@ mod game_input;
 pub mod input_actions_ops;
 mod game_nav_bridge;
 mod screen_reader;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_screen_reader;
 mod gizmo_drag;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless;
 mod external_projects;
 mod external_project_ui;
 mod extensions;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_canvas;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_canvas_event_trigger_authoring;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_anim2d_events;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_input_actions;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_virtual_list;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_animator_blend_tree_1d;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_canvas_graphic_effects;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_canvas_alpha_hit;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_frame_debugger;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_render_texture;
 mod render_texture_actions;
 mod render_texture_ui;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_project_save;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_lighting_2d;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_spot_light;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_sprite_normal_2d;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_sprite_adaptive_tiling;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_sprite_shape_2d;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_physics_3d;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_polygon_collider_2d;
+#[cfg(any(test, feature = "qa-harness"))]
 mod edge_collider_2d_verification_args;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_edge_collider_2d;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_composite_collider_2d;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_area_force_2d;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_buoyancy_effector_2d;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_constant_force_2d;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_relative_joint_2d;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_box_cast_2d;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_physics_queries_2d;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_joints_3d;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_prefab_overrides;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_particles_2d;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_particles_2d_flipbook;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_particles_2d_script_emit;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_physics_read_2d;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_particles_3d;
 mod particle_prefab;
 mod particle_gpu_preview;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_platformer_sample;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_audio_ue;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_script_ui;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_script_debugger;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_script_execution_priority;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_skinning_3d;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_urp;
 mod project_startup;
 mod insp_widgets;
@@ -183,9 +230,13 @@ mod lighting_2d_actions;
 mod lighting_2d_gizmos;
 mod camera_follow_gizmos;
 pub(crate) use controls::scene_2d_gizmo_input::sprite_shape_gizmo;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_camera_follow_2d;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_rigidbody_2d_interpolation;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_line_renderer_2d;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_trail_renderer_2d;
 #[cfg(test)]
 mod camera_follow_editor_tests;
@@ -198,6 +249,7 @@ mod inspector_sorting_group;
 mod component_search;
 mod sorting_group_gizmos;
 mod hierarchy_reparent;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_sorting_group;
 mod lighting_2d_input;
 mod lighting_2d_panel;
@@ -222,6 +274,7 @@ mod physics_2d;
 mod physics_material_2d;
 mod composite_scene;
 mod polygon_vertices;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_gpu_profiler;
 mod gpu_profiler_ui;
 mod gpu_profiler_host;
@@ -242,6 +295,7 @@ mod scene_ops;
 mod play_scene_switch;
 mod script_debug_ui;
 mod script_hot_reload;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_script_hot_reload;
 mod sprite_importer;
 #[cfg(test)]
@@ -292,6 +346,7 @@ mod inspector_post_process_volume;
 #[cfg(test)]
 mod wave7_editor_tests;
 mod inspector_render_layers_3d;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_nav3d;
 mod lod_viewport;
 mod viewport_tabs;

@@ -258,5 +258,6 @@ fn paint_aperture(tree: &mut UiTree, parent: UiNodeId, frame: &CanvasFrame, samp
     }
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 #[path = "canvas_image_mask_gizmos_tests.rs"]
 pub(crate) mod tests;

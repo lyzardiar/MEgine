@@ -148,6 +148,7 @@ impl Registry {
     pub fn loading(&self) -> Option<&Probe> { self.loading.as_ref() }
     pub fn take_viewport(&mut self) -> Option<(String, cocos::Preview)> { self.session.as_mut()?.viewport.take() }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub fn checked_session(&self, id: u64, generation: u64) -> Result<&Session, &'static str> {
         let session = self.session().filter(|session| session.id == id).ok_or("SESSION_CLOSED")?;
         if session.generation != generation { return Err("STALE_GENERATION"); }

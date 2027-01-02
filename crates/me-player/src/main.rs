@@ -1,27 +1,43 @@
 //! MEngine v2 Desktop Player (`me-player`).
 //! Runs a scene in a native window or captures it to PNG in a background process.
 
+#[cfg(any(test, feature = "qa-harness"))]
 mod animation_capture;
+#[cfg(any(test, feature = "qa-harness"))]
 mod animator_step_events;
+#[cfg(any(test, feature = "qa-harness"))]
 mod animated_tiles_report;
+#[cfg(any(test, feature = "qa-harness"))]
 mod gpu_profile_runner;
 mod startup_profile;
 mod args;
+#[cfg(any(test, feature = "qa-harness"))]
 mod audio_capture;
+#[cfg(any(test, feature = "qa-harness"))]
 mod audio_report;
 mod audio_session;
 mod canvas;
+#[cfg(any(test, feature = "qa-harness"))]
 mod camera_follow_report;
+#[cfg(any(test, feature = "qa-harness"))]
 mod frame_debug_capture;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_capture;
+#[cfg(any(test, feature = "qa-harness"))]
 mod nav_state_report;
+#[cfg(any(test, feature = "qa-harness"))]
 mod virtual_camera_2d_replay;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_canvas_alpha_hit;
 #[cfg(feature = "canvas-layout-replay")]
 mod headless_canvas_layout_flush;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_canvas_pixel_snap;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_inline_sprites;
+#[cfg(any(test, feature = "qa-harness"))]
 mod headless_screen_reader;
+#[cfg(any(test, feature = "qa-harness"))]
 mod localization_replay;
 mod legacy_scene;
 mod canvas_events;
@@ -38,37 +54,68 @@ mod screen_reader_tree;
 mod presentation;
 mod timeline_assets;
 mod window_settings;
+#[cfg(any(test, feature = "qa-harness"))]
 mod platformer_benchmark;
+#[cfg(any(test, feature = "qa-harness"))]
 mod platformer_capture;
+#[cfg(any(test, feature = "qa-harness"))]
 mod physics_joints_capture;
+#[cfg(any(test, feature = "qa-harness"))]
 mod physics_one_way_capture;
+#[cfg(any(test, feature = "qa-harness"))]
 mod area_force_2d_replay;
+#[cfg(any(test, feature = "qa-harness"))]
 mod buoyancy_effector_2d_replay;
+#[cfg(any(test, feature = "qa-harness"))]
 mod relative_joint_2d_replay;
+#[cfg(any(test, feature = "qa-harness"))]
 mod surface_effector_2d_replay;
+#[cfg(any(test, feature = "qa-harness"))]
 mod constant_force_2d_replay;
+#[cfg(any(test, feature = "qa-harness"))]
 mod box_cast_2d_replay;
+#[cfg(any(test, feature = "qa-harness"))]
 mod capsule_cast_2d_replay;
+#[cfg(any(test, feature = "qa-harness"))]
 mod overlap_point_2d_replay;
+#[cfg(any(test, feature = "qa-harness"))]
 mod collider_distance_2d_replay;
+#[cfg(any(test, feature = "qa-harness"))]
 mod physics_3d_capture;
+#[cfg(any(test, feature = "qa-harness"))]
 mod physics_3d_joints_replay;
+#[cfg(any(test, feature = "qa-harness"))]
 mod physics_2d_mvp_report;
+#[cfg(any(test, feature = "qa-harness"))]
 mod rigidbody_2d_interpolation_report;
+#[cfg(any(test, feature = "qa-harness"))]
 mod composite_collider_replay;
+#[cfg(any(test, feature = "qa-harness"))]
 mod particle_noise_replay;
+#[cfg(any(test, feature = "qa-harness"))]
 mod particle_limit_velocity_replay;
+#[cfg(any(test, feature = "qa-harness"))]
 mod particle_script_emit_replay;
+#[cfg(any(test, feature = "qa-harness"))]
 mod physics_read_2d_replay;
+#[cfg(any(test, feature = "qa-harness"))]
 mod particles_3d_report;
+#[cfg(any(test, feature = "qa-harness"))]
 mod polygon_collider_replay;
+#[cfg(any(test, feature = "qa-harness"))]
 #[path = "../../me-editor/src/edge_collider_2d_verification_args.rs"]
 mod edge_collider_2d_verification_args;
+#[cfg(any(test, feature = "qa-harness"))]
 mod edge_collider_replay;
+#[cfg(any(test, feature = "qa-harness"))]
 mod sprite_mask_evidence;
+#[cfg(any(test, feature = "qa-harness"))]
 mod sprite_swap_replay;
+#[cfg(any(test, feature = "qa-harness"))]
 mod line_renderer_2d_evidence;
+#[cfg(any(test, feature = "qa-harness"))]
 mod trail_evidence;
+#[cfg(any(test, feature = "qa-harness"))]
 mod script_execution_priority;
 mod scene_switch;
 mod tilemap_capture;
@@ -80,6 +127,7 @@ mod wave13_runtime;
 
 use args::{Options, USAGE};
 use canvas::PlayerCanvas;
+#[cfg(any(test, feature = "qa-harness"))]
 use headless_capture::capture;
 use me_app::{App, CorePlugin};
 use me_base::{Quat, Vec3};
@@ -126,10 +174,12 @@ fn new_player_app_with_audio(audio: impl me_app::Plugin) -> App {
     app
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 fn load_app(project: &Path, scene_path: Option<&Path>, headless: bool) -> Result<App, String> {
     load_app_scene(new_player_app(headless), project, scene_path)
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 fn load_app_scene(app: App, project: &Path, scene_path: Option<&Path>) -> Result<App, String> {
     load_app_scene_profiled(app, project, scene_path, &mut StartupProfile::default())
 }
@@ -161,6 +211,7 @@ fn read_player_scene(path: &Path) -> Result<me_scene::SceneAsset, String> {
     load(path).map_err(|err| format!("load scene {}: {err}", path.display()))
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 fn restore_player_scene(app: &mut App, project: &Path, path: &Path, scene: &me_scene::SceneAsset) -> Result<(), String> {
     restore_player_scene_profiled(app, project, path, scene, &mut StartupProfile::default())
 }
@@ -229,6 +280,7 @@ fn begin_player_session_with_roots(app: &mut App, project: &Path, script_entry: 
 
 fn initialize_player_session(app: &mut App, scripts: me_script::ScriptSessionOptions) -> Result<(), String> {
     me_script::begin_play_session(&mut app.world, scripts).map_err(|error| error.to_string())?;
+    #[cfg(any(test, feature = "qa-harness"))]
     if app.world.remove_resource::<physics_read_2d_replay::StartupProbe>().is_some() {
         me_scene::physics_read_2d_replay::apply_awake_request(app);
     }
@@ -590,6 +642,7 @@ impl ApplicationHandler<PlayerUserEvent> for PlayerWindowApp {
     }
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 fn create_output_parent(path: &Path) -> Result<(), String> {
     if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent).map_err(|err| format!("create {}: {err}", parent.display()))?;
@@ -597,6 +650,7 @@ fn create_output_parent(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 fn write_png(path: &Path, rgba: &[u8], width: u32, height: u32) -> Result<(), String> {
     use image::{ExtendedColorType, ImageEncoder, codecs::png::{CompressionType, FilterType, PngEncoder}};
     create_output_parent(path)?;
@@ -609,21 +663,6 @@ fn write_png(path: &Path, rgba: &[u8], width: u32, height: u32) -> Result<(), St
 
 fn run(process_started: Instant) -> me_project::Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-multi-touch") {
-        let Some([fixture, report]) = args.get(index + 1..index + 3).filter(|args| !args.iter().any(|arg| arg.to_string_lossy().starts_with("--"))) else {
-            return Err(ProjectError::new("InvalidArgument", "expected --verify-canvas-multi-touch <fixture.json> <report-dir>"));
-        };
-        return me_ui_bridge::canvas_multi_touch_replay::write_canvas_multi_touch_report(Path::new(fixture), Path::new(report))
-            .map_err(|error| ProjectError::new("CanvasMultiTouchVerificationFailed", error));
-    }
-    macro_rules! dispatch {
-        ($code:literal, $expr:expr) => {
-            if let Some(result) = $expr {
-                return result.map_err(|error| ProjectError::new($code, error.to_string()));
-            }
-        };
-    }
-    dispatch!("PhysicsReadReplayFailed", physics_read_2d_replay::run_if_requested(&args));
     #[cfg(not(feature = "canvas-layout-replay"))]
     if args.iter().any(|arg| arg == "--verify-canvas-layout-flush") {
         return Err(ProjectError::new("InvalidArgument", "--verify-canvas-layout-flush requires the canvas-layout-replay feature"));
@@ -633,51 +672,14 @@ fn run(process_started: Instant) -> me_project::Result<()> {
         return path.map_err(str::to_owned).and_then(headless_canvas_layout_flush::run)
             .map_err(|error| ProjectError::new("CanvasLayoutFlushVerificationFailed", error));
     }
-    dispatch!("ParticleScriptEmit2DVerificationFailed", particle_script_emit_replay::run_if_requested(&args));
-    dispatch!("AdditiveSceneVerificationFailed", scene_switch::additive_verification::run_if_requested(&args));
-    dispatch!("ProjectSceneListVerificationFailed", scene_switch::run_if_requested(&args));
-    dispatch!("VirtualCamera2DVerificationFailed", virtual_camera_2d_replay::run_if_requested(&args));
-    dispatch!("SpritePartReplayFailed", sprite_swap_replay::run_if_requested(&args));
-    dispatch!("LineRenderer2DVerificationFailed", line_renderer_2d_evidence::run_if_requested(&args));
-    dispatch!("TrailRenderer2DVerificationFailed", trail_evidence::run_if_requested(&args));
-    if args.iter().any(|arg| arg == "--verify-canvas-raycast-all") {
-        me_ui_bridge::verify_canvas_raycast_all(1, canvas::layout_canvas, |_, _, _, _| {});
-        println!("Native Player CRA-01..10 passed");
-        return Ok(());
-    }
-    dispatch!("CanvasPixelSnapVerificationFailed", headless_canvas_pixel_snap::run_if_requested(&args));
-    dispatch!("CanvasImageAlphaVerificationFailed", headless_canvas_alpha_hit::run_if_requested(&args));
-    dispatch!("ScriptExecutionPriorityVerificationFailed", script_execution_priority::run_if_requested(&args));
-    dispatch!("CanvasInlineSpriteVerificationFailed", headless_inline_sprites::run_if_requested(&args));
-    if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-text-links") {
-        let output = args.get(index + 1).filter(|output| !output.to_string_lossy().starts_with("--"));
-        if !args.iter().any(|arg| arg == "--nographics") || output.is_none() {
-            return Err(ProjectError::new("InvalidArgument", "--verify-canvas-text-links requires --nographics and an output path"));
-        }
-        return me_ui_bridge::verify_canvas_text_links(Path::new(output.unwrap())).map_err(|error| ProjectError::new("CanvasTextLinkVerificationFailed", error));
-    }
     if args == ["--engine-info"] {
         me_project::print_engine_info(Role::Player);
         return Ok(());
     }
-    dispatch!("Physics3DVerificationFailed", physics_3d_capture::run_if_requested(&args));
-    dispatch!("CompositeColliderVerificationFailed", composite_collider_replay::run_if_requested(&args));
-    dispatch!("AreaForce2DVerificationFailed", area_force_2d_replay::run_if_requested(&args));
-    dispatch!("BuoyancyEffector2DVerificationFailed", buoyancy_effector_2d_replay::run_if_requested(&args));
-    dispatch!("RelativeJoint2DVerificationFailed", relative_joint_2d_replay::run_if_requested(&args));
-    dispatch!("SurfaceEffector2DVerificationFailed", surface_effector_2d_replay::run_if_requested(&args));
-    dispatch!("ConstantForce2DVerificationFailed", constant_force_2d_replay::run_if_requested(&args));
-    dispatch!("BoxCast2DVerificationFailed", me_scene::box_cast_2d_probe::run_if_requested(&args, box_cast_2d_replay::run));
-    use me_scene::capsule_overlap_2d_probe as overlap;
-    dispatch!("CapsuleOverlap2DVerificationFailed", overlap::run_if_requested(&args, |project, output| capsule_cast_2d_replay::run_fixture(project, output, overlap::SCENE, overlap::LAST_STEP, overlap::Report::collect)));
-    dispatch!("CapsuleCast2DVerificationFailed", me_scene::capsule_cast_2d_probe::run_if_requested(&args, capsule_cast_2d_replay::run));
-    dispatch!("OverlapPoint2DVerificationFailed", me_scene::overlap_point_2d_probe::run_if_requested(&args, "cooked-player", overlap_point_2d_replay::run));
-    dispatch!("ColliderDistance2DVerificationFailed", me_scene::collider_distance_2d_probe::run_if_requested(&args, "cooked-player", collider_distance_2d_replay::run));
-    dispatch!("ParticleNoiseVerificationFailed", particle_noise_replay::run_if_requested(&args));
-    dispatch!("ParticleLimitVelocityVerificationFailed", particle_limit_velocity_replay::run_if_requested(&args));
-    dispatch!("PolygonColliderVerificationFailed", polygon_collider_replay::run_if_requested(&args));
-    dispatch!("EdgeColliderVerificationFailed", edge_collider_replay::run_if_requested(&args));
-    dispatch!("SpriteMaskEvidenceFailed", sprite_mask_evidence::run_if_requested(&args));
+    #[cfg(any(test, feature = "qa-harness"))]
+    if let Some(result) = dispatch_qa_cli(&args) {
+        return result;
+    }
     let Some(mut options) = Options::parse(args).map_err(|err| ProjectError::new("InvalidArgument", err))? else {
         println!("{USAGE}");
         return Ok(());
@@ -696,13 +698,14 @@ fn run(process_started: Instant) -> me_project::Result<()> {
         Err(error) => return publish_failure(&mut reporter, ProjectError::new("InvalidArgument", error)),
     };
     profile.mark("arguments");
-    let PlayerStartup { mut app, project, scene, legacy, script_entry, canvas_project } = match prepare_player_startup_profiled(&options, &mut reporter, overrides_dir, options.is_headless(), &mut profile) {
+    let PlayerStartup { mut app, project, #[cfg(any(test, feature = "qa-harness"))] scene, #[cfg(not(any(test, feature = "qa-harness")))] scene: _, legacy, script_entry, canvas_project } = match prepare_player_startup_profiled(&options, &mut reporter, overrides_dir, options.is_headless() || options.nographics, &mut profile) {
         Ok(prepared) => prepared,
         Err(err) => {
             drop(profile);
             return publish_failure(&mut reporter, err);
         }
     };
+    #[cfg(any(test, feature = "qa-harness"))]
     if let Some(output) = &options.audio_capture {
         let trace = options.audio_capture_actions.as_deref().zip(options.audio_capture_report.as_deref());
         let result = audio_capture::run(&mut app, &project, script_entry, output, options.frames, trace);
@@ -712,6 +715,7 @@ fn run(process_started: Instant) -> me_project::Result<()> {
             Err(error) => publish_failure(&mut reporter, ProjectError::new("AudioCaptureFailed", error)),
         };
     }
+    #[cfg(any(test, feature = "qa-harness"))]
     if let Some(output) = &options.audio_report {
         let result = audio_report::run(&mut app, &project, scene.as_deref(), script_entry, output, [options.width, options.height]);
         end_player_session(&mut app);
@@ -720,12 +724,14 @@ fn run(process_started: Instant) -> me_project::Result<()> {
             Err(error) => publish_failure(&mut reporter, ProjectError::new("AudioReportFailed", error)),
         };
     }
+    #[cfg(any(test, feature = "qa-harness"))]
     if options.gpu_profile_report.is_some() {
         if let Err(err) = gpu_profile_runner::run(app, &project, scene.as_deref(), legacy.as_deref(), script_entry, &options, profile) {
             return publish_failure(&mut reporter, ProjectError::new("CaptureFailed", err));
         }
         return reporter.ready();
     }
+    #[cfg(any(test, feature = "qa-harness"))]
     if options.is_headless() {
         let result = if let Some(output) = &options.rigidbody_2d_interpolation_report {
             rigidbody_2d_interpolation_report::run(&mut app, &project, scene.as_deref(), script_entry, &options, output)
@@ -744,6 +750,10 @@ fn run(process_started: Instant) -> me_project::Result<()> {
             return publish_failure(&mut reporter, ProjectError::at("CaptureFailed", path, "no frame written"));
         }
         return reporter.ready();
+    }
+    if options.nographics {
+        if let Err(err) = begin_player_session(&mut app, &project, script_entry) { return publish_failure(&mut reporter, ProjectError::new("SceneCorruptOrUnsupported", err)); }
+        app.tick_fixed_once(); end_player_session(&mut app); return reporter.ready();
     }
     let frame_pacing = match ProjectFramePacing::load(&project) {
         Ok(settings) => settings,
@@ -804,11 +814,13 @@ struct PlayerStartup {
     canvas_project: bool,
     app: App,
     project: PathBuf,
+    #[cfg_attr(not(any(test, feature = "qa-harness")), allow(dead_code))]
     scene: Option<PathBuf>,
     legacy: Option<PathBuf>,
     script_entry: Option<String>,
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 fn prepare_player_startup(options: &Options, reporter: &mut StartupReporter, overrides_dir: Option<&Path>, headless: bool) -> me_project::Result<PlayerStartup> {
     prepare_player_startup_profiled(options, reporter, overrides_dir, headless, &mut StartupProfile::default())
 }
@@ -819,7 +831,10 @@ fn prepare_player_startup_profiled(options: &Options, reporter: &mut StartupRepo
         return Err(ProjectError::at("ProjectUnreadable", &project, "expected a directory"));
     }
     let manifest = std::fs::symlink_metadata(project.join(me_project::PROJECT_FILE));
+    #[cfg(any(test, feature = "qa-harness"))]
     let cooked_report = options.cooked_physics_report_flag().or(options.cooked_animator_override_layer.then_some("--animator-override-layer-trace"));
+    #[cfg(not(any(test, feature = "qa-harness")))]
+    let cooked_report: Option<&'static str> = None;
     let mut canvas_project = false;
     let (scene, script_entry, runtime) = if cooked_report.is_some() || reporter.requested() || !matches!(manifest, Err(err) if err.kind() == std::io::ErrorKind::NotFound) {
         let project = Project::open(&project)?;
@@ -827,8 +842,11 @@ fn prepare_player_startup_profiled(options: &Options, reporter: &mut StartupRepo
         let built = me_project::RuntimeSceneCatalog::from_build(&project)?;
         let bundled = if options.scene.is_none() { built.as_ref().map(|catalog| catalog.startup().map(|entry| Path::new(entry.load_path()))).transpose()? } else { None };
         let selected = options.scene.as_deref().or(bundled);
+        #[cfg(any(test, feature = "qa-harness"))]
         let scene = if options.audio_capture.is_some() { audio_capture::resolve_scene(&project, selected)? }
             else { project.player_scene(selected)? };
+        #[cfg(not(any(test, feature = "qa-harness")))]
+        let scene = project.player_scene(selected)?;
         if let Some(flag) = cooked_report && !scene.relative.file_name().is_some_and(|name| name.to_string_lossy().ends_with(".mscene.bin")) {
             return Err(ProjectError::at("CookedSceneRequired", &scene.absolute, format!("{flag} uses a cooked .mscene.bin startup scene")));
         }
@@ -838,6 +856,7 @@ fn prepare_player_startup_profiled(options: &Options, reporter: &mut StartupRepo
         let active = catalog.active_entry(&relative).map_or_else(|| relative.clone(), |entry| entry.path.clone());
         (Some(legacy_scene::project_scene_path(scene)), Some(project.manifest.script_entry), Some((catalog, active)))
     } else {
+        #[cfg(any(test, feature = "qa-harness"))]
         let scene = options.scene.clone().or_else(|| {
             let default = PathBuf::from("scenes/Main.mscene.ron");
             if (options.nographics || options.audio_report.is_some() || options.audio_capture.is_some() || options.gpu_profile_report.is_some()) && project.join(&default).is_file() {
@@ -847,8 +866,11 @@ fn prepare_player_startup_profiled(options: &Options, reporter: &mut StartupRepo
                 project.join(&fixture).is_file().then_some(fixture)
             } else { None }
         });
+        #[cfg(not(any(test, feature = "qa-harness")))]
+        let scene = options.scene.clone();
         (scene, me_project::conventional_script_entry(&project), None)
     };
+    #[cfg(any(test, feature = "qa-harness"))]
     if options.audio_capture.is_some() && scene.as_deref().is_none_or(legacy_scene::is_legacy) {
         return Err(ProjectError::new("AudioCaptureSceneRequired", "audio capture requires a startup .mscene.ron or .mscene.bin scene"));
     }
@@ -858,9 +880,12 @@ fn prepare_player_startup_profiled(options: &Options, reporter: &mut StartupRepo
     me_project::creator_scripts::compile_development_player(&project)?;
     profile.mark("script_compile");
     profile.launch(&project, scene.as_deref().is_some_and(legacy_scene::is_legacy), options.no_gpu_timestamps);
+    #[cfg(any(test, feature = "qa-harness"))]
     let app = if options.audio_capture.is_some() { load_app_scene(new_player_app_with_audio(audio_capture::CaptureAudioPlugin), &project, scene.as_deref()) }
         else if options.cooked_animator_override_layer { headless_capture::load_cooked_animator_scene(&project, scene.as_deref()) }
         else { load_app_scene_profiled(new_player_app(headless), &project, scene.as_deref(), profile) };
+    #[cfg(not(any(test, feature = "qa-harness")))]
+    let app = load_app_scene_profiled(new_player_app(headless), &project, scene.as_deref(), profile);
     let mut app = app.map_err(|err| ProjectError::new("SceneCorruptOrUnsupported", err))?;
     presentation::ProjectEnvironment::load_and_apply_quality(&mut app.world, &project)?;
     let overrides = options.input_overrides.clone().unwrap_or_else(|| overrides_dir.unwrap_or(&project).join(me_platform::action_model::INPUT_OVERRIDES_PATH));
@@ -905,6 +930,67 @@ fn main() -> ExitCode {
             ExitCode::from(if err.is_activity_conflict() { 5 } else if err.code == "NoEnabledStartupScene" { 3 } else { 1 })
         }
     }
+}
+
+#[cfg(any(test, feature = "qa-harness"))]
+fn dispatch_qa_cli(args: &[std::ffi::OsString]) -> Option<me_project::Result<()>> {
+    if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-multi-touch") {
+        let Some([fixture, report]) = args.get(index + 1..index + 3).filter(|args| !args.iter().any(|arg| arg.to_string_lossy().starts_with("--"))) else {
+            return Some(Err(ProjectError::new("InvalidArgument", "expected --verify-canvas-multi-touch <fixture.json> <report-dir>")));
+        };
+        return Some(me_ui_bridge::canvas_multi_touch_replay::write_canvas_multi_touch_report(Path::new(fixture), Path::new(report))
+            .map_err(|error| ProjectError::new("CanvasMultiTouchVerificationFailed", error)));
+    }
+    macro_rules! dispatch {
+        ($code:literal, $expr:expr) => {
+            if let Some(result) = $expr {
+                return Some(result.map_err(|error| ProjectError::new($code, error.to_string())));
+            }
+        };
+    }
+    dispatch!("PhysicsReadReplayFailed", physics_read_2d_replay::run_if_requested(args));
+    dispatch!("ParticleScriptEmit2DVerificationFailed", particle_script_emit_replay::run_if_requested(args));
+    dispatch!("AdditiveSceneVerificationFailed", scene_switch::additive_verification::run_if_requested(args));
+    dispatch!("ProjectSceneListVerificationFailed", scene_switch::run_if_requested(args));
+    dispatch!("VirtualCamera2DVerificationFailed", virtual_camera_2d_replay::run_if_requested(args));
+    dispatch!("SpritePartReplayFailed", sprite_swap_replay::run_if_requested(args));
+    dispatch!("LineRenderer2DVerificationFailed", line_renderer_2d_evidence::run_if_requested(args));
+    dispatch!("TrailRenderer2DVerificationFailed", trail_evidence::run_if_requested(args));
+    if args.iter().any(|arg| arg == "--verify-canvas-raycast-all") {
+        me_ui_bridge::verify_canvas_raycast_all(1, canvas::layout_canvas, |_, _, _, _| {});
+        println!("Native Player CRA-01..10 passed");
+        return Some(Ok(()));
+    }
+    dispatch!("CanvasPixelSnapVerificationFailed", headless_canvas_pixel_snap::run_if_requested(args));
+    dispatch!("CanvasImageAlphaVerificationFailed", headless_canvas_alpha_hit::run_if_requested(args));
+    dispatch!("ScriptExecutionPriorityVerificationFailed", script_execution_priority::run_if_requested(args));
+    dispatch!("CanvasInlineSpriteVerificationFailed", headless_inline_sprites::run_if_requested(args));
+    if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-text-links") {
+        let output = args.get(index + 1).filter(|output| !output.to_string_lossy().starts_with("--"));
+        if !args.iter().any(|arg| arg == "--nographics") || output.is_none() {
+            return Some(Err(ProjectError::new("InvalidArgument", "--verify-canvas-text-links requires --nographics and an output path")));
+        }
+        return Some(me_ui_bridge::verify_canvas_text_links(Path::new(output.unwrap())).map_err(|error| ProjectError::new("CanvasTextLinkVerificationFailed", error)));
+    }
+    dispatch!("Physics3DVerificationFailed", physics_3d_capture::run_if_requested(args));
+    dispatch!("CompositeColliderVerificationFailed", composite_collider_replay::run_if_requested(args));
+    dispatch!("AreaForce2DVerificationFailed", area_force_2d_replay::run_if_requested(args));
+    dispatch!("BuoyancyEffector2DVerificationFailed", buoyancy_effector_2d_replay::run_if_requested(args));
+    dispatch!("RelativeJoint2DVerificationFailed", relative_joint_2d_replay::run_if_requested(args));
+    dispatch!("SurfaceEffector2DVerificationFailed", surface_effector_2d_replay::run_if_requested(args));
+    dispatch!("ConstantForce2DVerificationFailed", constant_force_2d_replay::run_if_requested(args));
+    dispatch!("BoxCast2DVerificationFailed", me_scene::box_cast_2d_probe::run_if_requested(args, box_cast_2d_replay::run));
+    use me_scene::capsule_overlap_2d_probe as overlap;
+    dispatch!("CapsuleOverlap2DVerificationFailed", overlap::run_if_requested(args, |project, output| capsule_cast_2d_replay::run_fixture(project, output, overlap::SCENE, overlap::LAST_STEP, overlap::Report::collect)));
+    dispatch!("CapsuleCast2DVerificationFailed", me_scene::capsule_cast_2d_probe::run_if_requested(args, capsule_cast_2d_replay::run));
+    dispatch!("OverlapPoint2DVerificationFailed", me_scene::overlap_point_2d_probe::run_if_requested(args, "cooked-player", overlap_point_2d_replay::run));
+    dispatch!("ColliderDistance2DVerificationFailed", me_scene::collider_distance_2d_probe::run_if_requested(args, "cooked-player", collider_distance_2d_replay::run));
+    dispatch!("ParticleNoiseVerificationFailed", particle_noise_replay::run_if_requested(args));
+    dispatch!("ParticleLimitVelocityVerificationFailed", particle_limit_velocity_replay::run_if_requested(args));
+    dispatch!("PolygonColliderVerificationFailed", polygon_collider_replay::run_if_requested(args));
+    dispatch!("EdgeColliderVerificationFailed", edge_collider_replay::run_if_requested(args));
+    dispatch!("SpriteMaskEvidenceFailed", sprite_mask_evidence::run_if_requested(args));
+    None
 }
 
 #[cfg(test)]

@@ -1,7 +1,9 @@
 //! One player's clocks, event cursor and pose source for the current fixed step.
 
 use super::{AnimatorFixedFrame2D, AnimatorOverrideFrame2D, BlendTreeDiagnostic2D, AnimationFrame2D, AnimationValue2D, AnimationAssets2D, AnimationChannel2D, AnimationPlayer2D, AnimationPose2D, HashMap};
-use crate::animation_2d::{AnimationDriver2D, AnimationEventLayer2D, AnimationWrite2D, events::PlayerSweep};
+use crate::animation_2d::{AnimationDriver2D, AnimationEventLayer2D, events::PlayerSweep};
+#[cfg(all(not(target_arch = "wasm32"), any(test, feature = "devtools-probes")))]
+use crate::animation_2d::AnimationWrite2D;
 use bevy_ecs::prelude::*;
 use me_anim::{anim2d::{AnimationClip2D, ClipEventCursor2D, FixedClock2D}, controller::{AnimatorController, BlendTreeWeights1D}};
 use me_base::AssetGuid;
@@ -112,6 +114,7 @@ impl PlayerState {
         if let Clock::Animator(animator) = &self.clock { Some(&animator.controller) } else { None }
     }
 
+    #[cfg(all(not(target_arch = "wasm32"), any(test, feature = "devtools-probes")))]
     pub(super) fn frozen_source(&self) -> &[AnimationWrite2D] { self.blend.frozen_source() }
 
     pub fn sample<'a>(&mut self, assets: &'a AnimationAssets2D, owner: Entity, speed: f32, advance: bool, playing: bool, sweep: Option<PlayerSweep<'_>>)

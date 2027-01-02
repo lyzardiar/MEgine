@@ -102,7 +102,7 @@ pub(crate) fn project_scale(state: &EditorState, height: f32) -> f32 {
     height / ((state.cam_distance * 0.45).max(0.5) * 2.0)
 }
 
-#[allow(unused_imports)] // Consumed by the weight brush acceptance replay.
+#[cfg(any(test, feature = "qa-harness"))]
 pub(crate) use crate::inspector_skin2d::brush::weight_brush_probe;
 
 pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &EditorState, size: [f32; 2]) {

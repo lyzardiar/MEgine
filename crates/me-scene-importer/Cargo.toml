@@ -6,6 +6,9 @@ license.workspace = true
 authors.workspace = true
 description = "Editor and toolchain scene loader adapter and Orca JSON scene importer"
 
+[features]
+qa-harness = ["me-scene/render-evidence"]
+
 [dependencies]
 me-scene = { workspace = true, default-features = true }
 me-base.workspace = true
@@ -30,3 +33,4 @@ tracing.workspace = true
 
 [dev-dependencies]
 me-platform = { workspace = true, default-features = true }
+me-scene = { workspace = true, features = ["render-evidence"] }

@@ -792,12 +792,18 @@ fn scene_save_bytes(path: &Path, scene: &SceneAsset) -> io::Result<Option<Vec<u8
     }
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 pub(crate) fn save_scene_document(path: &Path, relative: &str, scene: &SceneAsset) -> io::Result<()> {
     write_scene_document(path, relative, scene, SceneWriteTarget::Unchecked).map(|_| ())
 }
 
 #[derive(Clone, Copy)]
-enum SceneWriteTarget { Tracked(blake3::Hash, SceneMetaIdentity), NewOutput, Unchecked }
+enum SceneWriteTarget {
+    Tracked(blake3::Hash, SceneMetaIdentity),
+    NewOutput,
+    #[cfg(any(test, feature = "qa-harness"))]
+    Unchecked,
+}
 
 fn write_scene_document(path: &Path, relative: &str, scene: &SceneAsset, target: SceneWriteTarget) -> io::Result<Option<blake3::Hash>> {
     let check = || check_scene_write(path, relative, target);
@@ -849,6 +855,7 @@ fn check_scene_write(path: &Path, relative: &str, target: SceneWriteTarget) -> i
             }
             Ok(())
         }
+        #[cfg(any(test, feature = "qa-harness"))]
         SceneWriteTarget::Unchecked => Ok(()),
     }
 }
@@ -857,7 +864,23 @@ pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     atomic_write_checked(path, bytes, true, || Ok(()))
 }
 
-pub(crate) fn atomic_write_checked(path: &Path, bytes: &[u8], replace: bool, check: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
+pub(crate) fn atomic_write_checked(path: &Path, bytes: &[u8], replace: bool, mut check: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+    if replace {
+        me_base::fs_safe::atomic_write_with(
+            path,
+            bytes,
+            me_base::fs_safe::AtomicWriteOptions {
+                create_parent: false,
+                sync: true,
+                reject_symlink_target: false,
+            },
+            || {
+                check()?;
+                Ok(true)
+            },
+        )?;
+        return Ok(());
+    }
     static SERIAL: AtomicU64 = AtomicU64::new(0);
     let filename = path.file_name().unwrap_or_default().to_string_lossy();
     let serial = SERIAL.fetch_add(1, Ordering::Relaxed);
@@ -865,9 +888,7 @@ pub(crate) fn atomic_write_checked(path: &Path, bytes: &[u8], replace: bool, che
     let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&temp)?;
     let written = file.write_all(bytes).and_then(|()| file.sync_all());
     drop(file);
-    let replaced = written.and_then(|()| check()).and_then(|()| {
-        if replace { std::fs::rename(&temp, path) } else { me_project::rename_exclusive(&temp, path) }
-    });
+    let replaced = written.and_then(|()| check()).and_then(|()| me_project::rename_exclusive(&temp, path));
     if replaced.is_err() {
         let _ = std::fs::remove_file(temp);
     }

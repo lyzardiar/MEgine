@@ -456,6 +456,7 @@ impl EditorState {
         frozen
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub(crate) fn for_project(root: PathBuf, assets_root: PathBuf) -> Self {
         Self::for_project_inner(root, assets_root, false, Default::default())
     }
@@ -470,6 +471,7 @@ impl EditorState {
         Self::for_project_inner(root, assets_root, windowed, Default::default())
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub(crate) fn for_replay(root: &std::path::Path) -> Self {
         let registry = crate::external_projects::Registry::with_settings(Some(root.join("Library/ReplaySettings/external-adapters.ron")));
         Self::for_project_inner(root.to_owned(), root.join("assets"), false, crate::external_project_ui::State::with_registry(registry))

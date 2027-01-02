@@ -2,6 +2,7 @@ use me_app::App;
 use me_base::AssetGuid;
 use me_ecs::bevy_ecs::system::SystemState;
 use me_gpu::{wgpu, GlyphAtlas, GpuDevice, OrderedPrimitive};
+#[cfg(any(test, feature = "qa-harness"))]
 use me_render::frame_debugger::{FrameCaptureInput, FrameDebugTarget, FrozenFrameSession, PreviewOptions};
 use me_render::{CanvasDraw, ExtractedScene, FrameTarget, SceneRenderer, SpriteRenderer, SpriteRigAssets2D};
 use me_render::particle_2d_assets::ParticleSpritePolicy;
@@ -12,12 +13,15 @@ use me_render::sprite_assets::{LoadedSprite, SpriteAssets, SpriteAtlasBinding, S
 use me_render::sprite_shape_2d::SpriteShape2D;
 use me_render::sprite_assets::scene_warmup::StagedSpriteScene;
 use me_render::tile_assets::TileAssets;
-use me_render::tilemap::{TilemapChunkStats, authored_tile_references, tile_animation_clock};
+#[cfg(any(test, feature = "qa-harness"))]
+use me_render::tilemap::TilemapChunkStats;
+use me_render::tilemap::{authored_tile_references, tile_animation_clock};
 use me_scene::animation_2d::{AnimationAssets2D, AnimationRuntime2D};
 use me_scene::{SceneName, UiImage, UiMask, sprite_parts_2d::SpritePartRuntime2D};
 use me_scene::mesh_textures::runtime::Bindings as MeshTextureBindings;
 use me_ui_bridge::{CanvasFontAssets, CanvasInlineSpriteAssets, CanvasMaskAssets, CanvasRuntime, CanvasScreenPresentation, CanvasScreenSpan};
 use crate::canvas::{PlayerScreenPlan, layout_canvas};
+#[cfg(any(test, feature = "qa-harness"))]
 use crate::particles_3d_report::Camera as ParticleReportCamera;
 use me_vfx::ParticleRuntime3D;
 use std::collections::{BTreeSet, HashMap};
@@ -30,6 +34,7 @@ pub(crate) use environment::ProjectEnvironment;
 mod particle_gpu;
 pub use particle_gpu::ParticleGpu2DSelection;
 mod particles;
+#[cfg(any(test, feature = "qa-harness"))]
 pub use particles::report_particles;
 mod splash;
 pub(crate) use splash::SplashOverlayState;
@@ -110,6 +115,7 @@ use me_scene::mesh_textures::runtime::refresh_extracted_mesh_textures;
 
 pub struct SpriteSample {
     pub sprite: LoadedSprite,
+    #[cfg_attr(not(any(test, feature = "qa-harness")), allow(dead_code))]
     pub atlas: Option<SpriteAtlasBinding>,
 }
 
@@ -136,6 +142,7 @@ pub(crate) fn prepare_shared_sprite_parts(world: &mut me_ecs::World, project: &P
 }
 
 impl Presentation {
+    #[cfg(any(test, feature = "qa-harness"))]
     pub fn new(app: &mut App, gpu: Arc<GpuDevice>, format: wgpu::TextureFormat, project: &Path, legacy: Option<&Path>) -> Result<Self, String> {
         Self::with_startup(app, gpu, format, project, legacy, None, None)
     }
@@ -196,6 +203,7 @@ impl Presentation {
             render_textures: Default::default(), render_texture_index, render_texture_index_scanned: scan_rt, environment, gpu_particles_3d: None, window_particle_gpu: None, splash: None })
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub(crate) fn clear_project_env(&mut self) {
         match &mut self.environment {
             PresentationEnvironment::Legacy { restore_project } => *restore_project = false,
@@ -273,7 +281,10 @@ impl Presentation {
                 tiles.sync(project, renderer, assets, &used_tiles);
                 tiles.preflight(&used_tiles)?;
                 for reference in used_tiles.keys() { sprite_normals::add_tile_keys(&mut normal_keys, &tiles, reference); }
+                #[cfg(any(test, feature = "qa-harness"))]
                 if headless { crate::tilemap_capture::report(&tiles, &used_tiles); }
+                #[cfg(not(any(test, feature = "qa-harness")))]
+                let _ = headless;
             }
             let mut path_guids = HashMap::new();
             for reference in authored {
@@ -457,7 +468,7 @@ impl Presentation {
     }
 
     /// Frame evidence reads the same evaluated mesh and Sprite binding as the world pass.
-    #[allow(dead_code)] // Called by the Sprite skinning fixture reporter.
+    #[cfg(any(test, feature = "qa-harness"))]
     pub fn sprite_skin_evaluation(&self, app: &App, entity: me_ecs::Entity) -> Option<me_render::sprite_skin::SpriteSkinEvaluation2D> {
         self.renderer.evaluate_sprite_skin(app.world.resource::<ExtractedScene>(), entity)
     }
@@ -466,6 +477,7 @@ impl Presentation {
         self.sprites.get(&(guid, slice_id)).and_then(|paths| paths.get(path))
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub(crate) fn set_replay_atlas_draw_filter(&mut self, reference: &SpriteReference, filter: me_asset::SpriteFilterMode) -> Result<me_gpu::QuadFilter, String> {
         let assets = self.assets.as_mut().ok_or("Player Canvas Sprite assets are unpublished")?.as_mut().map_err(|error| error.clone())?;
         assets.set_atlas_draw_filter(reference, filter)?;
@@ -565,6 +577,7 @@ impl Presentation {
         CanvasScreenPresentation::build(&mut app.world, &scene, target)
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub(crate) fn particle_3d_cameras(&mut self, app: &mut App, target_size: [u32; 2]) -> Result<Vec<ParticleReportCamera>, String> {
         let frame = self.prepare_particles_3d(app)?;
         let gpu_quads = self.gpu_particles_3d.as_mut()
@@ -586,6 +599,7 @@ impl Presentation {
         Ok(vec![camera_row(scene.active_camera, scene.camera)])
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub(crate) fn glyph_upload_count(&self) -> u64 { self.text.upload_count() }
 
     pub(crate) fn prepare_frame(&mut self, app: &mut App, gpu: &GpuDevice) -> Result<(), String> {
@@ -761,6 +775,7 @@ impl Presentation {
         masks_changed
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub(crate) fn tilemap_chunk_stats(&self) -> &[TilemapChunkStats] { self.renderer.tilemap_chunk_stats() }
 
     pub(crate) fn scene_renderer(&mut self) -> &mut SceneRenderer { &mut self.renderer }
@@ -837,6 +852,7 @@ impl Presentation {
         Ok(())
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub fn render_with_stats(&mut self, app: &mut App, gpu: &GpuDevice, target: FrameTarget<'_>) -> Result<me_render::Frame2dStats, String> {
         self.prepare_frame(app, gpu)?;
         self.render_prepared(app, target)
@@ -852,10 +868,12 @@ impl Presentation {
         Ok(self.renderer.render_frame_with_draws(scene, target, canvas))
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub(crate) fn flush_occlusion_stats(&mut self) -> me_render::OcclusionFrameStats {
         self.renderer.flush_occlusion_stats()
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub fn capture(&mut self, app: &mut App, gpu: &GpuDevice, width: u32, height: u32) -> Result<(Vec<u8>, me_render::CaptureStats), String> {
         self.prepare_frame(app, gpu)?;
         let scene = app.world.resource::<ExtractedScene>();
@@ -868,6 +886,7 @@ impl Presentation {
             .map_err(|err| format!("capture {width}x{height}: {err}"))
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub(crate) fn prepared_extracted_scene(&self, app: &App) -> ExtractedScene {
         let mut scene = app.world.resource::<ExtractedScene>().clone();
         if let Some(member) = self.screen.as_ref().and_then(|screen| screen.plan.members().first()) {
@@ -877,6 +896,7 @@ impl Presentation {
         scene
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub(crate) fn capture_lod_draws(&mut self, app: &mut App, gpu: &GpuDevice, size: [u32; 2], viewport: FrameDebugTarget)
         -> Result<(Vec<u8>, me_render::lod_draw_evidence::LodFrameDrawEvidence), String>
     {
@@ -905,6 +925,7 @@ impl Presentation {
         Ok((rgba, evidence))
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub fn capture_frame_debug(&mut self, app: &mut App, gpu: &GpuDevice, size: [u32; 2], requested: Option<u32>, dir: &Path) -> Result<(), String> {
         let mut session = self.freeze_frame(app, gpu, size)?;
         let (rgba, size, step, last) = self.replay_frame_debug(gpu, &mut session, requested)?;
@@ -914,6 +935,7 @@ impl Presentation {
         Ok(())
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub(crate) fn replay_frame_debug(&mut self, gpu: &GpuDevice, session: &mut FrozenFrameSession, requested: Option<u32>) -> Result<(Vec<u8>, [u32; 2], u32, u32), String> {
         let last = session.report().events.len().checked_sub(1).ok_or("Frame Debugger capture contains no events")? as u32;
         let step = requested.unwrap_or(last);
@@ -924,10 +946,12 @@ impl Presentation {
         Ok((rgba, size, step, last))
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub fn freeze_frame(&mut self, app: &mut App, gpu: &GpuDevice, size: [u32; 2]) -> Result<FrozenFrameSession, String> {
         self.freeze_frame_for(app, gpu, size, FrameDebugTarget::GameView)
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub(crate) fn freeze_frame_for(&mut self, app: &mut App, gpu: &GpuDevice, size: [u32; 2], target: FrameDebugTarget) -> Result<FrozenFrameSession, String> {
         if size.contains(&0) { return Err(format!("Frame Debugger requires a nonzero render target ({}x{})", size[0], size[1])); }
         self.prepare_frame(app, gpu)?;

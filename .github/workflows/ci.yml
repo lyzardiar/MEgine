@@ -134,6 +134,7 @@ jobs:
             player="$out/me-player"
             resources="$out"
           fi
+          cargo +stable build --locked -p me-player --features qa-harness
           "$bin/me-cli" editor-build "$work/inputs" "$project" --target "$target" --out "$out"
           if [[ "$target" == macos ]]; then
             plutil -lint "$out/Contents/Info.plist"

@@ -106,6 +106,7 @@ impl MixerEditor {
     }
     pub fn can_undo(&self) -> bool { !self.history.undo.is_empty() }
     pub fn can_redo(&self) -> bool { !self.history.redo.is_empty() }
+    #[cfg(any(test, feature = "qa-harness"))]
     pub(crate) fn history_depths(&self) -> [usize; 2] { [self.history.undo.len(), self.history.redo.len()] }
 
     pub(super) fn clear_insert_drafts(&mut self) {

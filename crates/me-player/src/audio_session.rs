@@ -28,11 +28,13 @@ struct MountedAudio {
 #[derive(Resource)]
 struct ProjectMixerLoaded;
 
+#[cfg(any(test, feature = "qa-harness"))]
 pub(crate) fn shared_slot_stats(world: &World) -> (bool, Option<me_asset::AssetServerStats>) {
     let mounted = world.get_non_send::<MountedAudio>();
     (mounted.is_some(), mounted.and_then(|mounted| mounted.server.as_ref()).map(ReadyAssetServer::stats))
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 pub(crate) fn engine(world: &World) -> &AudioEngine { world.non_send::<AudioEngine>() }
 
 pub(crate) fn engine_mut(world: &mut World) -> &mut AudioEngine { world.non_send_mut::<AudioEngine>().into_inner() }

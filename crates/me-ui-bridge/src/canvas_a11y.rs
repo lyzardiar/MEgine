@@ -170,7 +170,7 @@ impl CanvasA11y {
     pub fn gate(&self) -> CanvasA11yGate { self.gate.clone() }
     pub fn snapshot(&self) -> &CanvasA11ySnapshot { &self.snapshot }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), any(test, feature = "devtools-probes")))]
     pub(crate) fn published_node(&self, entity: Entity) -> Option<&Node> {
         let (id, _) = self.ids.get(&entity)?;
         self.snapshot.nodes.iter().find_map(|(candidate, node)| (candidate == id).then_some(node))

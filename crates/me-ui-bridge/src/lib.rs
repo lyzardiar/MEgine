@@ -65,7 +65,7 @@ pub mod canvas_event_trigger_replay;
 #[cfg(feature = "devtools-probes")]
 pub mod canvas_virtual_list_replay;
 pub mod input_actions;
-#[cfg(all(not(target_arch = "wasm32"), feature = "legacy-scene-import"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "legacy-scene-import", any(test, feature = "devtools-probes")))]
 pub mod canvas_alpha_hit_replay;
 #[cfg(all(not(target_arch = "wasm32"), feature = "devtools-probes"))]
 pub mod canvas_pixel_snap_replay;
@@ -119,7 +119,7 @@ pub use canvas_drag_drop::{CanvasDragCancel, CanvasDragCapture, CanvasDragCounte
 pub use canvas_input::{CanvasEventTriggerDiagnostic, CanvasEventTriggerRoute, CanvasEventTriggerTraceRow, CanvasTooltipState, TooltipInputBoundary};
 #[cfg(feature = "devtools-probes")]
 pub mod canvas_stack_probe;
-#[cfg(all(not(target_arch = "wasm32"), feature = "legacy-scene-import"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "legacy-scene-import", any(test, feature = "devtools-probes")))]
 pub mod line_renderer_2d_evidence;
 #[cfg(all(not(target_arch = "wasm32"), feature = "devtools-probes"))]
 pub mod virtual_camera_2d_replay;
@@ -139,7 +139,9 @@ pub use canvas_virtual_list::{CanvasVirtualListAlign, CanvasVirtualListEvent, Ca
 pub use canvas_input::PressedRowIdentity;
 pub use canvas_actions::CanvasClick;
 pub use canvas_text_links::{CanvasLinkCancel, CanvasLinkCancelReason, CanvasLinkClick, CanvasRichTextPaint};
+#[cfg(any(test, feature = "devtools-probes"))]
 mod canvas_raycast_replay;
+#[cfg(any(test, feature = "devtools-probes"))]
 pub use canvas_raycast_replay::verify_canvas_raycast_all;
 #[cfg(feature = "devtools-probes")]
 pub use canvas_text_links_verify::verify_canvas_text_links;

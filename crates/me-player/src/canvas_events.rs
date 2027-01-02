@@ -1,20 +1,34 @@
 //! Player acceptance checkpoints for the shared Canvas input replay.
 
+pub use me_ui_bridge::canvas_replay::{CanvasEvent, ImeEvent, KeyPhase};
+
+#[cfg(any(test, feature = "qa-harness"))]
 pub(crate) mod aspect;
 
-pub use me_ui_bridge::canvas_replay::{CanvasEvent, ImeEvent, KeyPhase};
+#[cfg(any(test, feature = "qa-harness"))]
 use crate::canvas::PlayerCanvas;
+#[cfg(any(test, feature = "qa-harness"))]
 use crate::presentation::Presentation;
+#[cfg(any(test, feature = "qa-harness"))]
 use me_app::App;
+#[cfg(any(test, feature = "qa-harness"))]
 use me_ecs::{Entity, World};
+#[cfg(any(test, feature = "qa-harness"))]
 use me_gpu::GpuDevice;
+#[cfg(any(test, feature = "qa-harness"))]
 use me_scene::{CanvasBindingSlot, SceneName, UiInputField};
+#[cfg(any(test, feature = "qa-harness"))]
 use me_ui_bridge::{CanvasRuntime, canvas_replay::parse_event_script, canvas_rect_mask_softness_probe::Probe, canvas_stack_probe::{CameraStackProbe, ProbeEdit}};
+#[cfg(any(test, feature = "qa-harness"))]
 use me_ui_bridge::canvas_text_overflow_report::{CanvasTextOverflowReplay, ReplayFrame};
+#[cfg(any(test, feature = "qa-harness"))]
 use me_ui_bridge::canvas_virtual_list_replay::{self, VirtualListCheck};
+#[cfg(any(test, feature = "qa-harness"))]
 use serde::Deserialize;
+#[cfg(any(test, feature = "qa-harness"))]
 use std::{collections::HashSet, path::Path};
 
+#[cfg(any(test, feature = "qa-harness"))]
 #[derive(Default)]
 pub struct ScriptFrame {
     pub events: Vec<CanvasEvent>,
@@ -25,11 +39,13 @@ pub struct ScriptFrame {
     pub text_overflow: Option<ReplayFrame>,
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 #[derive(Deserialize)]
 struct CanvasAcceptance {
     frames: Vec<AcceptanceFrame>,
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 #[derive(Deserialize)]
 struct AcceptanceFrame {
     #[serde(default)]
@@ -37,11 +53,13 @@ struct AcceptanceFrame {
     checks: Vec<Checkpoint>,
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 pub enum EventScript {
     Frames(Vec<ScriptFrame>),
     RectMaskSoftness(Probe),
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 pub fn load_event_script(path: &Path) -> Result<EventScript, String> {
     let source = std::fs::read_to_string(path).map_err(|err| format!("read Canvas event script {}: {err}", path.display()))?;
     let source = source.trim_start_matches('\u{feff}').trim_start();
@@ -49,6 +67,7 @@ pub fn load_event_script(path: &Path) -> Result<EventScript, String> {
     parse_frames(source, path).map(EventScript::Frames)
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 fn parse_frames(source: &str, path: &Path) -> Result<Vec<ScriptFrame>, String> {
     if source.starts_with("AspectRatioProbe(") { return aspect::parse(source, path); }
     if CanvasTextOverflowReplay::recognizes(source) {
@@ -71,6 +90,7 @@ fn parse_frames(source: &str, path: &Path) -> Result<Vec<ScriptFrame>, String> {
     }).collect()
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 #[derive(Deserialize)]
 pub struct Checkpoint {
     id: String,
@@ -114,10 +134,12 @@ pub struct Checkpoint {
     pub virtual_list: Option<VirtualListCheck>,
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(deserializer: D) -> Result<Option<T>, D::Error> {
     T::deserialize(deserializer).map(Some)
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 impl Checkpoint {
     fn check_actions(&self, world: &World) -> Result<(), String> {
         if self.action_events.is_none() && self.pressed_actions.is_none() && self.binding_labels.is_empty() { return Ok(()); }
@@ -289,6 +311,7 @@ impl Checkpoint {
     }
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 fn equal<T: PartialEq + std::fmt::Debug>(label: &str, actual: T, expected: T) -> Result<(), String> {
     if actual == expected { Ok(()) } else { Err(format!("{label}: {actual:?}, expected {expected:?}")) }
 }

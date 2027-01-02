@@ -1,8 +1,13 @@
-use super::{App, ExtractedScene, Path, SceneRenderer, SpriteAssets};
+use super::{Path, SceneRenderer, SpriteAssets};
+#[cfg(any(test, feature = "qa-harness"))]
+use super::{App, ExtractedScene};
 use me_ecs::Entity;
-use me_render::particle_2d_frame::{ParticleEmitterDrawStats2D, preflight_particle_sprites};
+use me_render::particle_2d_frame::preflight_particle_sprites;
+#[cfg(any(test, feature = "qa-harness"))]
+use me_render::particle_2d_frame::ParticleEmitterDrawStats2D;
 use me_scene::SceneName;
 use me_vfx::ParticleSystem2D;
+#[cfg(any(test, feature = "qa-harness"))]
 use std::fmt::Write;
 
 pub(super) fn preflight(world: &mut me_ecs::World, renderer: &mut SceneRenderer, assets: &mut Option<Result<SpriteAssets, String>>, project: &Path) -> Result<(), String> {
@@ -18,6 +23,7 @@ pub(super) fn preflight(world: &mut me_ecs::World, renderer: &mut SceneRenderer,
     })
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 fn report_line(frame: u64, name: &str, emitter: &ParticleEmitterDrawStats2D, indices: Option<&[u8]>) -> String {
     fn decimal(value: Option<impl ToString>) -> String { value.map_or_else(|| "none".into(), |value| value.to_string()) }
     let [first, last] = emitter.alive_ordinals.map_or([None; 2], |bounds| bounds.map(Some));
@@ -38,6 +44,7 @@ fn report_line(frame: u64, name: &str, emitter: &ParticleEmitterDrawStats2D, ind
     line
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 pub fn report_particles(app: &App, frame: u64) {
     let draws = &app.world.resource::<ExtractedScene>().particle_draws_2d;
     for emitter in draws.stats() {

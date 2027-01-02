@@ -2,6 +2,7 @@ use me_ecs::World;
 use me_scene::scene_switch::{self, SceneChangeKind};
 use me_ui_bridge::CanvasRuntime;
 
+#[cfg(any(test, feature = "qa-harness"))]
 pub(crate) mod verify_additive;
 
 pub(crate) fn begin(state: &mut crate::state::EditorState, world: &mut World, project: &me_project::Project, scripts: &me_script::ScriptSessionOptions) {
@@ -55,6 +56,7 @@ fn play_scene_identity_distinguishes_imported_native_unsaved_and_external_scenes
     }
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 pub(crate) fn run_if_requested(args: &[std::ffi::OsString]) -> Option<me_scene::scene_switch::verify::Result> {
     let flag = args.iter().position(|arg| arg == "--verify-project-scene-list")?;
     Some((|| {
@@ -66,6 +68,7 @@ pub(crate) fn run_if_requested(args: &[std::ffi::OsString]) -> Option<me_scene::
     })())
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 fn verify_single(output: &std::path::Path, render: bool) -> me_scene::scene_switch::verify::Result {
     (|| {
         use me_scene::scene_switch::verify::{OUTPOST, check, check_legacy, prepare, run};
@@ -113,6 +116,7 @@ fn verify_single(output: &std::path::Path, render: bool) -> me_scene::scene_swit
     })()
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 fn verify_startup_variants(output: &std::path::Path) -> me_scene::scene_switch::verify::Result {
     use me_project::{PROJECT_FILE, Project, Role, atomic_ron};
     use me_scene::scene_switch::verify::{OUTPOST, check, prepare};
@@ -147,6 +151,7 @@ fn verify_startup_variants(output: &std::path::Path) -> me_scene::scene_switch::
         && scene.relative.to_string_lossy().replace('\\', "/") == SANCTUM, "saved reorder did not synchronize Sanctum startup")
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 fn verify_render(output: &std::path::Path, gpu: &std::sync::Arc<me_gpu::GpuDevice>, include_shared: bool,
     steps: me_scene::scene_switch::verify::render::SwitchSteps) -> me_scene::scene_switch::verify::Result {
     use me_scene::scene_switch::verify::{check, render::{self, Frame, GpuMemory}};

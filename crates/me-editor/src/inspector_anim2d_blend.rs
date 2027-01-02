@@ -40,6 +40,7 @@ impl Sidebar {
     }
     pub(crate) fn focus(&self) -> Option<&str> { self.focus.as_deref() }
     pub(crate) fn issue(&self) -> Option<&(String, String)> { self.error.as_ref() }
+    #[cfg(any(test, feature = "qa-harness"))]
     pub(crate) fn has_tab_stops(&self) -> bool { !self.controls.borrow().is_empty() }
     pub(crate) fn clear_error(&mut self, target: &str) {
         if self.error.as_ref().is_some_and(|(field, _)| field == target) { self.error = None; }

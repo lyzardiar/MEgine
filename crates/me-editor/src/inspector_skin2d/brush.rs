@@ -13,7 +13,9 @@ use me_render::sprite_skin::sprite_skin_bind_position;
 use std::path::PathBuf;
 use winit::keyboard::KeyCode;
 
-pub(crate) use overlay::{draw, weight_brush_probe};
+pub(crate) use overlay::draw;
+#[cfg(any(test, feature = "qa-harness"))]
+pub(crate) use overlay::weight_brush_probe;
 
 #[derive(Default)]
 pub(crate) struct Brush {

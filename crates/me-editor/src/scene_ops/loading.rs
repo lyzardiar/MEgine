@@ -184,6 +184,7 @@ impl EditorState {
         if let Some(renderer) = renderer && let Err(error) = renderer.set_scene_reflection_probe(Some(&abs_scene)) { self.log("WARN", error); }
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub(crate) fn load_launch_scene(&mut self, path: &std::path::Path, standalone: bool, app: &mut App, renderer: Option<&mut SceneRenderer>) -> Result<(), String> {
         self.load_launch_scene_with_preparation(path, standalone, app, renderer, None)
     }
@@ -268,6 +269,7 @@ impl EditorState {
         timer.mark("project_extract");
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub fn load_sample_preset(&mut self, rel_scene: &str, app: &mut App, renderer: Option<&mut SceneRenderer>) {
         let p = self.project_root.join(rel_scene);
         self.load_mscene_path_into_viewport(&p, app, renderer);

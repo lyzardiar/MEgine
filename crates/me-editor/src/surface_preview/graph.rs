@@ -38,6 +38,7 @@ use doc_io::{action, is_layout_only_diff, navigate_back, open_subgraph_drilldown
 
 use preview::{LastGood, PreviewChannel, PreviewMode, PreviewShape};
 pub(super) use preview::Preview;
+#[cfg(any(test, feature = "qa-harness"))]
 pub(crate) use preview::preview_state;
 #[cfg(test)]
 mod ext_regression_tests;

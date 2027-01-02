@@ -9,6 +9,7 @@ use winit::keyboard::KeyCode;
 
 use crate::state::{ActiveModal, EditorState, FocusPanel, FocusedInput, OpenMenu, SettingsCategory};
 use crate::theme_ext::pk;
+#[cfg(any(test, feature = "qa-harness"))]
 use crate::workspace::find_rect;
 
 #[path = "physics_3d/actions.rs"]
@@ -33,6 +34,7 @@ mod settings;
 pub(crate) mod layers;
 #[path = "physics_3d/projection.rs"]
 pub(crate) mod projection;
+#[cfg(any(test, feature = "qa-harness"))]
 #[path = "physics_3d/verification.rs"]
 pub(crate) mod verification;
 #[path = "inspector_joints_3d.rs"]
@@ -50,6 +52,7 @@ pub(crate) use joints::{is_joint_menu_anchor, joint_menu_anchor_for_action, join
 pub(crate) fn joint_picker_key(code: Option<KeyCode>, text: Option<&str>, reverse: bool, state: &mut EditorState, app: &mut App) -> bool {
     joints::picker_key(code, text, reverse, state, app)
 }
+#[cfg(any(test, feature = "qa-harness"))]
 pub(crate) use verification::{verify_authoring_ui, verify_narrow_ui};
 
 pub(crate) const SOLID: [f32; 4] = [87.0 / 255.0, 227.0 / 255.0, 137.0 / 255.0, 1.0];
@@ -150,6 +153,7 @@ impl<'a> FocusRegistration<'a> {
     }
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 pub(crate) fn register_focus(tree: &mut UiTree, state: &EditorState) {
     let mut focus = FocusRegistration::new(state);
     if !focus.active { return; }

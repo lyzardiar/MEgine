@@ -38,9 +38,13 @@ pub(crate) mod surface_effector;
 pub(crate) mod tile_collider;
 #[cfg(test)] mod tile_collider_tests;
 mod wireframe;
-pub(crate) use focus::{FocusRegistration, area_focus_active, navigate as navigate_focus, register as register_focus, reveal as reveal_focus};
+pub(crate) use focus::{FocusRegistration, area_focus_active, navigate as navigate_focus, reveal as reveal_focus};
+#[cfg(any(test, feature = "qa-harness"))]
+pub(crate) use focus::register as register_focus;
 pub(crate) use form::{build_inspector, build_settings};
-pub(crate) use wireframe::{BUOYANCY_EDGE, BUOYANCY_TICK, ONE_WAY_ARROW, SURFACE_ARROW, SURFACE_LABEL, SuppressSurfaceEffectorPreview, boundary as collider_boundary, buoyancy_guides, clip_segment as clip_outline_segment, draw, draw_buoyancy};
+pub(crate) use wireframe::{boundary as collider_boundary, clip_segment as clip_outline_segment, draw, draw_buoyancy};
+#[cfg(any(test, feature = "qa-harness"))]
+pub(crate) use wireframe::{BUOYANCY_EDGE, BUOYANCY_TICK, ONE_WAY_ARROW, SURFACE_ARROW, SURFACE_LABEL, SuppressSurfaceEffectorPreview, buoyancy_guides};
 
 use crate::canvas_ops::{edit_components, next_sibling};
 use crate::menu_engine::{MenuEntry, item_ex, submenu};

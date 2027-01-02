@@ -8,6 +8,7 @@ license.workspace = true
 default = ["physics-2d", "physics-3d"]
 physics-2d = ["dep:rapier2d", "dep:num-rational", "dep:num-traits", "dep:robust", "dep:spade"]
 physics-3d = ["dep:rapier3d"]
+qa-harness = []
 
 [dependencies]
 me-base  = { workspace = true }

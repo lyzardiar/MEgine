@@ -1,12 +1,19 @@
 //! Compact GPU-backed Tilemap asset receipts for the Player capture path.
 
-use me_asset::{ResolvedTileAsset, SpriteAssetIndex, TileAssetIndex};
+use me_asset::{ProjectFileSnapshot, ResolvedTileAsset, SpriteAssetIndex, TileAssetIndex};
 use me_ecs::World;
+#[cfg(any(test, feature = "qa-harness"))]
 use me_gpu::GpuDevice;
+#[cfg(any(test, feature = "qa-harness"))]
 use me_render::{CaptureStats, ExtractedScene, sprite_assets::SpriteSampling};
-use me_render::tile_assets::{RuleSpriteValidation, TileAssetState, TileAssets, rule_output_diagnostic};
-use me_render::tilemap::{TileAssetRef, TileUse, authored_tile_references};
+#[cfg(any(test, feature = "qa-harness"))]
+use me_render::tile_assets::{TileAssetState, TileAssets};
+use me_render::tile_assets::{RuleSpriteValidation, rule_output_diagnostic};
+#[cfg(any(test, feature = "qa-harness"))]
+use me_render::tilemap::{TileAssetRef, TileUse};
+use me_render::tilemap::authored_tile_references;
 use me_scene::SceneName;
+#[cfg(any(test, feature = "qa-harness"))]
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -14,8 +21,16 @@ use std::path::Path;
 pub(super) fn preflight(project: &Path, scene: &Path, world: &mut World) -> Result<(), String> {
     let used = authored_tile_references(world);
     if used.is_empty() { return Ok(()); }
-    let tiles = TileAssetIndex::scan(project).map_err(|error| error.to_string());
-    let sprites = SpriteAssetIndex::scan(project).map_err(|error| error.to_string());
+    let (tiles, sprites) = match ProjectFileSnapshot::scan(project) {
+        Ok(snapshot) => (
+            Ok(TileAssetIndex::from_snapshot(&snapshot)),
+            SpriteAssetIndex::from_snapshot(&snapshot).map_err(|error| error.to_string()),
+        ),
+        Err(error) => {
+            let message = error.to_string();
+            (Err(message.clone()), Err(message))
+        }
+    };
     let mut validation = RuleSpriteValidation::default();
     for (reference, location) in used {
         let (guid, hint) = &reference;
@@ -45,6 +60,7 @@ pub(super) fn preflight(project: &Path, scene: &Path, world: &mut World) -> Resu
     Ok(())
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 pub(super) fn report(tiles: &TileAssets, used: &BTreeMap<TileAssetRef, TileUse>) {
     let (mut source, mut atlas, mut fallback) = (0, 0, 0);
     for reference in used.keys() {
@@ -73,12 +89,14 @@ pub(super) fn report(tiles: &TileAssets, used: &BTreeMap<TileAssetRef, TileUse>)
     println!("Tilemap Player assets: source={source} atlas={atlas} fallback={fallback}");
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 pub(super) fn report_adapter(scene: &ExtractedScene, gpu: &GpuDevice) {
     if scene.tilemaps.layers.is_empty() { return; }
     let adapter = gpu.adapter.get_info();
     println!("Tilemap Player GPU {} / {:?} (headless capture, scale=1.0)", adapter.name, adapter.backend);
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 pub(super) fn report_frame(scene: &ExtractedScene, gpu: &GpuDevice, stats: &CaptureStats) {
     if scene.tilemaps.layers.is_empty() { return; }
     let tiles = stats.frame_2d.tilemap;

@@ -17,6 +17,7 @@ use me_ui::icons::lucide as ic;
 use me_ui::{Align, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 
 pub(crate) mod alpha;
+#[cfg(any(test, feature = "qa-harness"))]
 pub(crate) mod checks;
 pub(crate) mod guide;
 pub(crate) mod native_size;

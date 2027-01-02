@@ -129,6 +129,7 @@ pub(crate) fn drop_project(state: &mut EditorState, app: &mut App, hit: &str, pa
     true
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 pub(crate) fn drop_asset(state: &mut EditorState, app: &mut App, hit: &str, path: &Path) -> bool {
     if hit.split("::").next() != Some(PICK) { return false; }
     if can_edit(state, app) {

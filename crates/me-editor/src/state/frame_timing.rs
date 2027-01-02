@@ -151,6 +151,7 @@ impl EditorState {
         (interval_ms, cpu_ms)
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub fn record_frame_timing(&mut self, cpu_ms: f32, frame_dt_ms: f32) {
         let interval = if frame_dt_ms > 0.05 { Duration::try_from_secs_f64(f64::from(frame_dt_ms) / 1000.0).unwrap_or_default() } else { Duration::ZERO };
         self.record_frame_sample(cpu_ms, interval);

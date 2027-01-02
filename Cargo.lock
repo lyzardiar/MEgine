@@ -2202,6 +2202,7 @@ version = "2.0.0-alpha.0"
 dependencies = [
  "blake3",
  "log",
+ "me-base",
  "semver",
  "serde",
  "serde_json",
@@ -2303,6 +2304,7 @@ version = "2.0.0-alpha.0"
 dependencies = [
  "blake3",
  "image",
+ "me-base",
  "me-distribution",
  "me-gpu",
  "me-platform",
@@ -2642,6 +2644,7 @@ dependencies = [
  "me-scene-importer",
  "me-script",
  "me-ui",
+ "me-ui-bridge",
  "parking_lot",
  "ron",
  "serde",

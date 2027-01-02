@@ -6,6 +6,7 @@ use rapier2d::{glamx::glam::DVec2, prelude::{ColliderHandle, Pose}};
 use std::{num::NonZeroU64, sync::atomic::{AtomicU64, Ordering}};
 
 mod geometry;
+#[cfg(any(test, feature = "qa-harness"))]
 pub mod replay;
 
 use geometry::DistanceShape;

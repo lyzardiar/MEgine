@@ -36,6 +36,7 @@ pub use me_scene::format::{
     BinaryPreviewNode, SCENE_BIN_MAGIC, SceneFormatError, SceneLoadDiagnostics,
 };
 
+#[cfg(any(test, feature = "qa-harness"))]
 pub mod edge_collider_2d_probe;
 pub mod format;
 pub mod legacy_camera;
@@ -43,8 +44,10 @@ pub mod legacy_directional_light;
 pub mod legacy_environment;
 pub mod legacy_pbr;
 pub(crate) mod mesh_textures;
+#[cfg(any(test, feature = "qa-harness"))]
 pub mod particle_prewarm_evidence;
 pub mod preview;
+#[cfg(any(test, feature = "qa-harness"))]
 pub mod trail_legacy_evidence;
 
 pub use format::{

@@ -123,6 +123,7 @@ pub(crate) fn pose(state: &EditorState) -> Option<(&AnimationPose2D, &HashMap<u6
     Some((runtime.pose(), &preview.author_to_sandbox))
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 pub(crate) fn dispatched_events(state: &EditorState) -> Option<u64> {
     let preview = state.animator2d.preview.active.as_ref()?;
     Some(preview.app.world.get_resource::<AnimationRuntime2D>()?.event_summary().dispatched)

@@ -11,6 +11,7 @@ use std::{
     sync::{Arc, Mutex, mpsc}, thread::{self, JoinHandle}, time::Instant,
 };
 
+#[cfg(any(test, feature = "qa-harness"))]
 pub(crate) type HitClock = Arc<Mutex<Option<Instant>>>;
 type Wake = Arc<dyn Fn() + Send + Sync>;
 
@@ -29,6 +30,7 @@ pub(crate) struct BridgeTiming {
 struct Status {
     client: ClientStatus,
     disconnect: Option<Disconnect>,
+    #[cfg(any(test, feature = "qa-harness"))]
     hit: HitClock,
     timings: Option<mpsc::Sender<BridgeTiming>>,
     local_bindings: HashMap<String, Vec<DebugBreakpointBinding>>,
@@ -92,7 +94,9 @@ impl DebugService for Service {
     fn status(&self) -> ClientStatus { lock_unpoisoned(&self.status).client }
     fn detach(&self) { self.server.disconnect_client(); }
     fn take_disconnect(&self) -> Option<Disconnect> { lock_unpoisoned(&self.status).disconnect.take() }
+    #[cfg(any(test, feature = "qa-harness"))]
     fn last_hit(&self) -> Option<HitClock> { Some(lock_unpoisoned(&self.status).hit.clone()) }
+    #[cfg(any(test, feature = "qa-harness"))]
     fn measure_bridge_latency(&self) -> Option<mpsc::Receiver<BridgeTiming>> {
         let (tx, rx) = mpsc::channel();
         lock_unpoisoned(&self.status).timings = Some(tx);
@@ -224,7 +228,8 @@ impl Bridge {
                         let mut status = lock_unpoisoned(&self.status);
                         status.client.breakpoints = 0;
                         status.local_bindings.clear();
-                        *lock_unpoisoned(&status.hit) = None;
+                        #[cfg(any(test, feature = "qa-harness"))]
+                        { *lock_unpoisoned(&status.hit) = None; }
                         drop(status);
                         for pending in std::mem::take(&mut self.pending).into_values() { self.reply(pending.request, Err("Play ended".into())); }
                         self.playing = false;
@@ -295,7 +300,8 @@ impl Bridge {
                 let mut status = lock_unpoisoned(&self.status);
                 status.client.attached = false;
                 status.client.breakpoints = 0;
-                *lock_unpoisoned(&status.hit) = None;
+                #[cfg(any(test, feature = "qa-harness"))]
+                { *lock_unpoisoned(&status.hit) = None; }
                 status.disconnect = Some(if reason == dap::DisconnectReason::ConnectionLost { Disconnect::Lost } else { Disconnect::Requested });
             }
             dap::EngineMessage::Request { id, command } if self.session == Some(id.session()) => self.request(id, command),
@@ -509,7 +515,8 @@ impl Bridge {
                 {
                     let status = lock_unpoisoned(&self.status);
                     self.stop_consumed_at = status.timings.is_some().then(Instant::now);
-                    *lock_unpoisoned(&status.hit) = Some(stop.hit_at);
+                    #[cfg(any(test, feature = "qa-harness"))]
+                    { *lock_unpoisoned(&status.hit) = Some(stop.hit_at); }
                 }
                 if self.configured { self.emit(self.stopped_event(&stop)); }
                 self.stopped = Some(stop);

@@ -3,6 +3,7 @@
 mod agent;
 mod agent_link;
 mod bake;
+#[cfg(any(test, feature = "devtools-probes"))]
 pub mod evidence;
 mod geometry;
 mod links;

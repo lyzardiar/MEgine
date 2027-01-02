@@ -9,7 +9,9 @@ use crate::inspector_actions::{fields, header, multi_components, transforms::MIX
 use crate::state::CompKind::UiRawImage as RAW;
 mod texture;
 use texture::Textures;
-pub(crate) use texture::{drop_asset, drop_project, picker, texture_tip};
+pub(crate) use texture::{drop_project, picker, texture_tip};
+#[cfg(any(test, feature = "qa-harness"))]
+pub(crate) use texture::drop_asset;
 
 pub(crate) mod texture_picker;
 

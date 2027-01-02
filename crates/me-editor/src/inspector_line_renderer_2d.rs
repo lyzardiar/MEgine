@@ -11,8 +11,10 @@ use winit::keyboard::KeyCode;
 pub(crate) mod scene;
 #[path = "inspector_line_renderer_2d/ui.rs"]
 mod ui;
+#[cfg(any(test, feature = "qa-harness"))]
 #[path = "inspector_line_renderer_2d/replay.rs"]
 mod replay;
+#[cfg(any(test, feature = "qa-harness"))]
 pub(crate) use replay::run_line_renderer_2d_authoring;
 pub(crate) use ui::{build, color_footer};
 

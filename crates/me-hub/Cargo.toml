@@ -5,7 +5,11 @@ edition.workspace = true
 license.workspace = true
 authors.workspace = true
 
+[features]
+qa-harness = []
+
 [dependencies]
+me-base.workspace = true
 me-platform = { workspace = true, default-features = true }
 me-project = { workspace = true, default-features = true }
 me-distribution.workspace = true

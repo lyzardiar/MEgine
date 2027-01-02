@@ -26,7 +26,9 @@ struct AdditiveScene {
     generation: u64,
 }
 
+#[cfg(any(test, feature = "render-evidence"))]
 pub mod verify;
+#[cfg(any(test, feature = "render-evidence"))]
 pub mod verify_additive;
 
 struct RuntimeScenes {

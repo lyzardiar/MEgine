@@ -8,6 +8,7 @@ mod text;
 pub(crate) mod touch;
 #[cfg(test)]
 pub(crate) use anchor::editor_anchor;
+#[cfg(any(test, feature = "qa-harness"))]
 pub(crate) use text::reverse_tab_fixed_steps_and_lifecycle_replay;
 
 use crate::controls_ctx::{find_named_rect, hover_name};
@@ -20,7 +21,9 @@ use me_render::particle_3d_frame::ParticleDrawFrame3D;
 use me_platform::{GamepadId, GamepadState, InputState, KeyCode, Modifiers, MouseButton};
 use me_scene::{CanvasScaleMode, CanvasScaler, UiCanvas};
 use me_ui::pointer::PointerAction;
-use me_ui::{PaintOutput, UiRect, UiTree};
+use me_ui::{UiRect, UiTree};
+#[cfg(any(test, feature = "qa-harness"))]
+use me_ui::PaintOutput;
 use me_ui_bridge::{CanvasPointerEvent, CanvasPointerSample, CanvasRuntime, CanvasScreenPresentation, CanvasTouchInput, CanvasTouchKey, CanvasTouchPhase, CanvasView, CanvasViewport, CanvasWheelDelta, CanvasWheelResult, CanvasWheelSample, MOUSE_POINTER_ID};
 use std::sync::Arc;
 use winit::event::{DeviceId, MouseScrollDelta};
@@ -376,6 +379,7 @@ impl EditorState {
         }
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub(crate) fn build_live_viewport_tree(&mut self, app: &mut App, size: [u32; 2], mut collect: impl FnMut(&UiTree) -> PaintOutput) -> (UiTree, PaintOutput) {
         let tree = self.layout_live_viewport_tree(app, size);
         let paint = collect(&tree);
@@ -441,11 +445,15 @@ impl EditorState {
     }
 
     fn observe_game_pointer(&mut self, app: &mut App, slot: UiRect, event: &CanvasPointerEvent) {
-        me_ui_bridge::canvas_virtual_list_replay::record_cancel(&mut app.world, event);
-        me_ui_bridge::canvas_text_overflow_report::TextOverflowEventTrace::record(&mut app.world, &event, false);
+        #[cfg(any(test, feature = "qa-harness"))]
+        {
+            me_ui_bridge::canvas_virtual_list_replay::record_cancel(&mut app.world, event);
+            me_ui_bridge::canvas_text_overflow_report::TextOverflowEventTrace::record(&mut app.world, &event, false);
+        }
         me_ui_bridge::canvas_a11y::replay::scrollbar::ScrollbarReplayTrace::record(&mut app.world, &event, false);
         if event.sample.pointer_id == MOUSE_POINTER_ID { self.game_input.last_hit = event.hit.map(|hit| hit.entity); }
         if let Some(click) = event.click { self.log_canvas_click(app, click); }
+        #[cfg(any(test, feature = "qa-harness"))]
         if let Some(cancel) = &event.link_cancel { self.log("INFO", me_ui_bridge::canvas_replay_trace::CanvasTrace::link_cancel_line(&app.world, cancel)); }
         if event.layout_changed { self.sync_game_slot(app, slot); }
         self.log_canvas_diagnostics(app);
@@ -483,17 +491,24 @@ impl EditorState {
                 self.log_canvas_diagnostic(issue);
             }
         }
+        #[cfg(any(test, feature = "qa-harness"))]
         me_ui_bridge::canvas_alpha_hit_replay::AlphaDiagnostics::record(&mut app.world, &controls);
         for issue in controls {
             self.log("WARN", format!("Canvas view={} entity={} control={:?}", issue.view_id, issue.entity.to_bits(), issue.issue));
         }
         self.log_content_fit_diagnostics(content_fit);
         for event in cancels {
-            me_ui_bridge::canvas_virtual_list_replay::record_cancel(&mut app.world, &event);
-            me_ui_bridge::canvas_text_overflow_report::TextOverflowEventTrace::record(&mut app.world, &event, true);
+            #[cfg(any(test, feature = "qa-harness"))]
+            {
+                me_ui_bridge::canvas_virtual_list_replay::record_cancel(&mut app.world, &event);
+                me_ui_bridge::canvas_text_overflow_report::TextOverflowEventTrace::record(&mut app.world, &event, true);
+            }
             me_ui_bridge::canvas_a11y::replay::scrollbar::ScrollbarReplayTrace::record(&mut app.world, &event, true);
+            #[cfg(any(test, feature = "qa-harness"))]
             if let Some(cancel) = &event.link_cancel { self.log("INFO", me_ui_bridge::canvas_replay_trace::CanvasTrace::link_cancel_line(&app.world, cancel)); }
             else { self.log("INFO", format!("Canvas pointer canceled in Game: {:?}", event.cancel_reason)); }
+            #[cfg(not(any(test, feature = "qa-harness")))]
+            if event.link_cancel.is_none() { self.log("INFO", format!("Canvas pointer canceled in Game: {:?}", event.cancel_reason)); }
         }
     }
 
@@ -646,6 +661,7 @@ impl EditorState {
         self.queue_game_pointer_in_slot(slot.and_then(|slot| scaled_game_slot(slot, scale)), inside, [cursor[0] * scale, cursor[1] * scale], action)
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub(crate) fn queue_game_pointer(&mut self, slot: Option<UiRect>, inside: bool, cursor: [f32; 2], action: PointerAction) -> bool {
         if !self.game_pointer_available() { return false; }
         self.queue_game_pointer_in_slot(slot, inside, cursor, action)
@@ -736,6 +752,7 @@ impl EditorState {
             layout_game_canvas(world, &mut canvas, view);
             canvas.route_wheel(world, sample)
         });
+        #[cfg(any(test, feature = "qa-harness"))]
         me_ui_bridge::canvas_text_overflow_report::TextOverflowEventTrace::record_wheel(&mut app.world, sample, result);
         self.log_canvas_diagnostics(app);
         if !result.consumed && self.game_captured() { self.game_input.platform.scroll_delta += Vec2::from_array(raw); }

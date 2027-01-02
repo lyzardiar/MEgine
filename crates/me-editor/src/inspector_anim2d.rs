@@ -327,6 +327,7 @@ pub(crate) fn pending_tree_summary(state: &EditorState) -> Option<String> {
     Some(format!("{count} tree draft(s) · {controller} / {name}"))
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 pub(crate) fn controller_history_lengths(state: &EditorState) -> Option<(usize, usize)> {
     state.animator2d.docs.get(&state.animator2d.active.as_ref()?.guid).map(tl::History::lengths)
 }

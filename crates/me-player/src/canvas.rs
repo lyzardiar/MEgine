@@ -1,11 +1,15 @@
 use crate::{action_input, canvas_events::{CanvasEvent, KeyPhase}};
 use crate::canvas_input::{CanvasInput, GameInputState};
+#[cfg(any(test, feature = "qa-harness"))]
 use me_ui_bridge::canvas_replay_trace::CanvasTrace;
 use me_app::App;
 use me_base::Vec2;
 use me_ecs::{Mut, World, bevy_ecs};
-use me_platform::{GamepadButton, GamepadId, GamepadState, KeyCode};
+#[cfg(any(test, feature = "qa-harness"))]
+use me_platform::GamepadButton;
+use me_platform::{GamepadId, GamepadState, KeyCode};
 use me_render::{CameraStackTarget2D, ExtractedScene};
+#[cfg(any(test, feature = "qa-harness"))]
 use me_scene::{UiDropdown, UiSlider, UiToggle};
 use me_ui_bridge::{CanvasA11yHostState, CanvasCancelReason, CanvasGameTouches, CanvasPointerEvent, CanvasPointerSample, CanvasRuntime, CanvasScreenPresentation, CanvasView, CanvasViewport, CanvasWheelDelta, CanvasWheelResult, CanvasWheelSample, MOUSE_POINTER_ID, PointerAction};
 use me_ui_bridge::input_actions::{CanvasActionFeedback, GameActionRuntime};
@@ -38,13 +42,19 @@ pub struct PlayerCanvas {
     action_frame: u64,
     action_frame_open: Cell<bool>,
     action_time: Duration,
+    #[cfg(any(test, feature = "qa-harness"))]
     trace: CanvasTrace,
+    #[cfg(any(test, feature = "qa-harness"))]
     replay_input: ([f32; 2], bool, bool),
+    #[cfg(any(test, feature = "qa-harness"))]
     replay_standard: bool,
+    #[cfg(any(test, feature = "qa-harness"))]
     trace_input_callbacks: bool,
+    #[cfg(any(test, feature = "qa-harness"))]
     inline_link_trace: Option<std::cell::RefCell<Vec<String>>>,
 }
 
+#[cfg_attr(not(any(test, feature = "qa-harness")), allow(dead_code))]
 pub(crate) enum RoutedCanvasInput<'a> {
     Pointer(&'a CanvasPointerEvent),
     Wheel(CanvasWheelSample, CanvasWheelResult),
@@ -54,7 +64,17 @@ impl PlayerCanvas {
     pub fn new(app: &mut App, width: u32, height: u32, dpi: f32, max_texture_side: u32) -> Result<Self, String> {
         let mut canvas = Self { viewport: CanvasViewport::from_target(0, 0, dpi), view_id: 1, max_texture_side, sample_time: 0,
             input: CanvasInput::default(), focused: true, actions: GameActionRuntime::default(), action_frame: 0, action_frame_open: Cell::new(false), action_time: Duration::ZERO,
-            trace: CanvasTrace::default(), replay_input: Default::default(), replay_standard: false, trace_input_callbacks: true, inline_link_trace: None };
+            #[cfg(any(test, feature = "qa-harness"))]
+            trace: CanvasTrace::default(),
+            #[cfg(any(test, feature = "qa-harness"))]
+            replay_input: Default::default(),
+            #[cfg(any(test, feature = "qa-harness"))]
+            replay_standard: false,
+            #[cfg(any(test, feature = "qa-harness"))]
+            trace_input_callbacks: true,
+            #[cfg(any(test, feature = "qa-harness"))]
+            inline_link_trace: None,
+        };
         canvas.set_size(app, width, height)?;
         app.world.init_resource::<GameInputState>();
         app.world.init_resource::<CanvasGameTouches>();
@@ -72,14 +92,18 @@ impl PlayerCanvas {
         me_ui_bridge::cancel_game_touches(world, self.sample_time);
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub fn redact_input_trace(&mut self) { self.trace_input_callbacks = false; }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub(crate) fn trace_inline_links(&mut self) { self.inline_link_trace = Some(Default::default()); }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub(crate) fn take_inline_links(&mut self) -> Vec<String> {
         self.inline_link_trace.as_mut().map(|trace| std::mem::take(trace.get_mut())).unwrap_or_default()
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub fn set_replay_viewport(&mut self, app: &mut App, size: [u32; 2], dpi: f32, content_origin: [f32; 2]) -> Result<(), String> {
         if !dpi.is_finite() || dpi <= 0.0 || !content_origin.into_iter().all(f32::is_finite) {
             return Err("invalid Canvas screen reader viewport".into());
@@ -114,10 +138,12 @@ impl PlayerCanvas {
         Ok(())
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub fn apply_frame(&mut self, app: &mut App, events: Vec<CanvasEvent>, dt: f32, pads: &[(GamepadId, GamepadState)], clipboard: Option<String>) -> Result<Option<String>, String> {
         self.apply_frame_with_a11y(app, events, dt, pads, clipboard, |_, _| {})
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub fn apply_frame_with_a11y(&mut self, app: &mut App, events: Vec<CanvasEvent>, dt: f32, pads: &[(GamepadId, GamepadState)], clipboard: Option<String>,
         dispatch: impl FnOnce(&mut CanvasRuntime, &mut World)) -> Result<Option<String>, String>
     {
@@ -130,6 +156,7 @@ impl PlayerCanvas {
         self.route_frame(app, events, dt, pads, clipboard, (dispatch, |_, _| {}))
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub(crate) fn apply_observed_frame(&mut self, app: &mut App, events: Vec<CanvasEvent>, observe: impl FnMut(&World, RoutedCanvasInput<'_>)) -> Result<(), String> {
         let samples = events.into_iter().map(|event| (event, None)).collect();
         self.route_frame(app, samples, 0.0, &[], None, (|_, _| {}, observe)).map(|_| ())
@@ -208,7 +235,7 @@ impl PlayerCanvas {
             return Ok(None);
         }
         let input = self.input.nav_input(dt, pads, clipboard);
-        let (mut output, previous, feedback) = app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| {
+        let (mut output, _previous, feedback) = app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| {
             let previous = canvas.focused_input().or_else(|| canvas.focused_entity());
             let mut nav = input.clone();
             nav.keys_just_pressed.retain(|key| !routed_keys.contains(key));
@@ -221,17 +248,23 @@ impl PlayerCanvas {
         self.actions.sync_canvas(&mut app.world, action_input::evaluator, &feedback);
         output.consumption.keys.extend(consumed_keys);
         let published = self.input.publish(input, &output.consumption);
-        self.replay_input = (published.keyboard_pointer.scroll_delta.to_array(),
-            published.gamepads.iter().any(|(_, pad)| pad.pressed.contains(GamepadButton::East) || pad.just_pressed.contains(GamepadButton::East)),
-            published.keyboard_pointer.is_key_down(KeyCode::Escape) || published.keyboard_pointer.is_key_just_pressed(KeyCode::Escape));
+        #[cfg(any(test, feature = "qa-harness"))]
+        {
+            self.replay_input = (published.keyboard_pointer.scroll_delta.to_array(),
+                published.gamepads.iter().any(|(_, pad)| pad.pressed.contains(GamepadButton::East) || pad.just_pressed.contains(GamepadButton::East)),
+                published.keyboard_pointer.is_key_down(KeyCode::Escape) || published.keyboard_pointer.is_key_just_pressed(KeyCode::Escape));
+        }
         *app.world.resource_mut::<GameInputState>() = published;
         report_standard_logs(&mut app.world);
-        for click in output.clicks { self.trace.click(&app.world, click); }
-        for diagnostic in output.diagnostics { self.trace.diagnostic(&app.world, diagnostic); }
-        if self.trace_input_callbacks && output.layout_changed {
-            if let Some(entity) = previous { self.trace.input_callbacks(&app.world, entity); }
-            if let Some(entity) = output.focused_entity.filter(|&entity| Some(entity) != previous) {
-                self.trace.input_callbacks(&app.world, entity);
+        #[cfg(any(test, feature = "qa-harness"))]
+        {
+            for click in output.clicks { self.trace.click(&app.world, click); }
+            for diagnostic in output.diagnostics { self.trace.diagnostic(&app.world, diagnostic); }
+            if self.trace_input_callbacks && output.layout_changed {
+                if let Some(entity) = _previous { self.trace.input_callbacks(&app.world, entity); }
+                if let Some(entity) = output.focused_entity.filter(|&entity| Some(entity) != _previous) {
+                    self.trace.input_callbacks(&app.world, entity);
+                }
             }
         }
         if let Some(source) = output.canvas_cancel { println!("Canvas navigation cancel: source={source:?}"); }
@@ -278,6 +311,7 @@ impl PlayerCanvas {
                 let sample = CanvasWheelSample { pointer_id: MOUSE_POINTER_ID, position, delta, shift, time };
                 let result = world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.route_wheel(world, sample));
                 observe(world, RoutedCanvasInput::Wheel(sample, result));
+                #[cfg(any(test, feature = "qa-harness"))]
                 me_ui_bridge::canvas_text_overflow_report::TextOverflowEventTrace::record_wheel(world, sample, result);
                 if !result.consumed {
                     let axes = match delta { CanvasWheelDelta::Lines(axes) | CanvasWheelDelta::PhysicalPixels(axes) => axes };
@@ -348,22 +382,28 @@ impl PlayerCanvas {
             world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.focus_lost(world));
         }
         observe(world, RoutedCanvasInput::Pointer(&result));
+        #[cfg(any(test, feature = "qa-harness"))]
         me_ui_bridge::canvas_text_overflow_report::TextOverflowEventTrace::record(world, &result, false);
         me_ui_bridge::canvas_a11y::replay::scrollbar::ScrollbarReplayTrace::record(world, &result, false);
         self.report_canvas_cancels(world);
         self.report_cancel(world, &result);
+        #[cfg(any(test, feature = "qa-harness"))]
         if let (Some(trace), Some(click)) = (&mut self.inline_link_trace, &result.link_click) {
             trace.get_mut().push(CanvasTrace::link_click_line(world, click));
         }
         report_standard_logs(world);
+        #[cfg(any(test, feature = "qa-harness"))]
         if let Some(click) = result.click { self.trace.click(world, click); }
         result
     }
 
     fn route_keyboard_nav(&mut self, world: &mut World, input: &me_ui_bridge::CanvasNavInput) -> me_ui_bridge::CanvasNavOutput {
         let output = world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.route_nav_samples(world, input, |_, _, _| {}));
-        for &click in &output.clicks { self.trace.click(world, click); }
-        for diagnostic in &output.diagnostics { self.trace.diagnostic(world, diagnostic.clone()); }
+        #[cfg(any(test, feature = "qa-harness"))]
+        {
+            for &click in &output.clicks { self.trace.click(world, click); }
+            for diagnostic in &output.diagnostics { self.trace.diagnostic(world, diagnostic.clone()); }
+        }
         if let Some(source) = output.canvas_cancel { println!("Canvas navigation cancel: source={source:?}"); }
         output
     }
@@ -377,7 +417,8 @@ impl PlayerCanvas {
         *app.world.resource_mut::<GameInputState>() = GameInputState::default();
         me_ui_bridge::cancel_game_touches(&mut app.world, self.sample_time);
         app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.set_canvas_event_trigger_input_active(world, false));
-        self.replay_input = Default::default();
+        #[cfg(any(test, feature = "qa-harness"))]
+        { self.replay_input = Default::default(); }
         report_standard_logs(&mut app.world);
         self.report_canvas_cancels(&mut app.world);
         self.report_focus(app);
@@ -397,10 +438,12 @@ impl PlayerCanvas {
         self.finish_frame(app);
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub fn tick_fixed(&self, app: &mut App) -> bool {
         self.tick_fixed_preparing_canvas(app, |_| {})
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub fn tick_fixed_preparing_canvas(&self, app: &mut App, prepare_canvas: impl FnOnce(&mut App)) -> bool {
         self.prepare_script_layout_if_needed(app);
         let stepped = self.viewport.is_valid();
@@ -417,6 +460,7 @@ impl PlayerCanvas {
         for (_, pad) in &mut game.gamepads { pad.begin_frame(); }
         me_ui_bridge::begin_game_touches(&mut app.world);
         self.sync_layout(app);
+        #[cfg(any(test, feature = "qa-harness"))]
         self.trace.focus(&app.world);
     }
 
@@ -425,8 +469,14 @@ impl PlayerCanvas {
         self.sync_layout(app);
     }
 
-    pub fn report_focus(&mut self, app: &App) { self.trace.focus(&app.world); }
+    pub fn report_focus(&mut self, app: &App) {
+        #[cfg(any(test, feature = "qa-harness"))]
+        self.trace.focus(&app.world);
+        #[cfg(not(any(test, feature = "qa-harness")))]
+        let _ = app;
+    }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub fn report_step(&mut self, app: &mut App, index: usize) {
         report_standard_logs(&mut app.world);
         self.report_focus(app);
@@ -434,6 +484,7 @@ impl PlayerCanvas {
         self.report_standard_state(app, index);
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     fn report_standard_state(&mut self, app: &App, index: usize) {
         let world = &app.world;
         let runtime = world.resource::<CanvasRuntime>();
@@ -498,6 +549,7 @@ impl PlayerCanvas {
 
     fn report_canvas_cancels(&self, world: &mut World) {
         for event in world.resource_mut::<CanvasRuntime>().take_pointer_cancels() {
+            #[cfg(any(test, feature = "qa-harness"))]
             me_ui_bridge::canvas_text_overflow_report::TextOverflowEventTrace::record(world, &event, true);
             me_ui_bridge::canvas_a11y::replay::scrollbar::ScrollbarReplayTrace::record(world, &event, true);
             self.report_cancel(world, &event);
@@ -505,13 +557,17 @@ impl PlayerCanvas {
     }
 
     fn report_cancel(&self, world: &mut World, event: &CanvasPointerEvent) {
+        #[cfg(any(test, feature = "qa-harness"))]
         me_ui_bridge::canvas_virtual_list_replay::record_cancel(world, event);
+        #[cfg(any(test, feature = "qa-harness"))]
         if let Some(cancel) = &event.link_cancel {
             let line = CanvasTrace::link_cancel_line(world, cancel);
             if let Some(trace) = &self.inline_link_trace { trace.borrow_mut().push(line.clone()); }
             println!("{line}");
             return;
         }
+        #[cfg(not(any(test, feature = "qa-harness")))]
+        let _ = world;
         match event.cancel_reason {
             Some(CanvasCancelReason::ViewUnavailable) if self.target_size().contains(&0) => println!("Canvas cancel: reason=ZeroViewport"),
             Some(reason) => println!("Canvas cancel: reason={reason:?}"),

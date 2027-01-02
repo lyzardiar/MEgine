@@ -104,6 +104,7 @@ pub struct EditorCompositor {
 }
 
 impl EditorCompositor {
+    #[cfg(any(test, feature = "qa-harness"))]
     pub fn new(gpu: Arc<GpuDevice>, output_format: wgpu::TextureFormat) -> Self {
         Self::with_initial_material_plan(gpu, output_format, None)
     }
@@ -231,12 +232,14 @@ impl EditorCompositor {
         GameFrameStats(frame, size)
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub fn ensure_viewport(&mut self, view_id: u32, width: u32, height: u32) -> &ViewportRenderTarget {
         // The caller can render into the returned attachment.
         if view_id == 1 { self.inspector_preview = None; }
         self.ensure_viewport_size(view_id, width.max(64), height.max(64))
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub(crate) fn viewport_color(&self, view_id: u32) -> Option<&wgpu::TextureView> {
         self.viewports.iter().find(|target| target.view_id == view_id).map(|target| &target.view)
     }

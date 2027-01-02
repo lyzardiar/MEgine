@@ -4,6 +4,7 @@ mod shell;
 mod host;
 #[cfg(windows)]
 pub(crate) mod windows;
+#[cfg(any(test, feature = "qa-harness"))]
 pub(crate) use shell::game_node;
 
 use crate::{game_input::GameContentSlot, state::{ActiveModal, EditorState}};
@@ -127,6 +128,7 @@ impl EditorScreenReader {
         self.tree = composed;
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub(crate) fn replay(&mut self, state: &EditorState, runtime: &mut CanvasRuntime, world: &mut me_ecs::World, tree: &UiTree,
         foreground: bool, output: &CanvasNavOutput, replay: &mut me_ui_bridge::canvas_replay::CanvasA11yReplay,
         events: Vec<me_ui_bridge::canvas_replay::CanvasA11yReplayEvent>,
@@ -139,6 +141,7 @@ impl EditorScreenReader {
 
     pub(crate) fn tree(&self) -> Option<&TreeUpdate> { self.tree.as_ref() }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub(crate) fn snapshot(&self) -> &CanvasA11ySnapshot { self.canvas.snapshot() }
 
     #[cfg(windows)]

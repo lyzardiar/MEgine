@@ -409,6 +409,7 @@ pub(crate) fn finish(state: &mut EditorState, app: &mut App, apply: bool) -> boo
     true
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 pub(crate) fn verify_anchor_drag(state: &mut EditorState, app: &mut App) -> Result<(), String> {
     use me_ui::{UiStyle, WidgetKind};
     let (owner, kind) = state.physics_3d_ui.joints.tool.ok_or("Edit Joint tool was not activated")?;

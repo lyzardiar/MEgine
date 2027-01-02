@@ -136,6 +136,7 @@ impl Form<'_> {
 
 #[path = "inspector_ui_mask/cards.rs"]
 mod cards;
+#[cfg(any(test, feature = "qa-harness"))]
 #[path = "inspector_ui_mask/tests.rs"]
 pub(crate) mod tests;
 

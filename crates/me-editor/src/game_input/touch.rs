@@ -2,6 +2,7 @@
 
 use crate::NativeEditorRunner;
 use me_ui_bridge::{CanvasTouchKey, CanvasTouchPhase};
+#[cfg(any(test, feature = "qa-harness"))]
 use std::{ffi::OsString, path::Path};
 use winit::{event::{ElementState, MouseButton, Touch, TouchPhase}, event_loop::ActiveEventLoop};
 
@@ -54,6 +55,7 @@ impl NativeEditorRunner {
     }
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 pub(crate) fn verify_if_requested(args: &[OsString]) -> Option<Result<(), String>> {
     let index = args.iter().position(|arg| arg == "--verify-canvas-multi-touch")?;
     Some(match args.get(index + 1..index + 3) {

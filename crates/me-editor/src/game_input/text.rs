@@ -57,6 +57,7 @@ impl super::GameInput {
         self.platform.ime = Default::default();
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub(crate) fn replay_ime(&mut self, event: me_ui_bridge::canvas_replay::ImeEvent) {
         use me_ui_bridge::canvas_replay::ImeEvent;
         match event {
@@ -257,6 +258,7 @@ impl EditorState {
         (previous, owner)
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub(crate) fn sync_replay_ime(&mut self, app: &mut App) {
         let request = app.world.resource::<CanvasRuntime>().nav_ime_request(&app.world);
         let (previous, owner) = self.sync_text_owner(app, request);
@@ -300,8 +302,10 @@ impl EditorState {
     }
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 #[allow(dead_code, unused_imports)]
 mod tests;
 #[cfg(test)]
 mod ime_anchor_tests;
+#[cfg(any(test, feature = "qa-harness"))]
 pub(crate) use tests::reverse_tab_fixed_steps_and_lifecycle_replay;

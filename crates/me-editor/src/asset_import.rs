@@ -294,6 +294,7 @@ pub(crate) struct PreparedOrcaScene {
 }
 
 /// Load a project legacy scene, resolving its asset pack from the scene directory.
+#[cfg(any(test, feature = "qa-harness"))]
 pub fn load_mscene_file(project_root: &Path, scene_path: &Path, app: &mut App, renderer: &mut SceneRenderer) -> Result<LoadedOrcaScene, String> {
     let prepared = prepare_mscene(project_root, scene_path, None)?;
     Ok(load_prepared_mscene(project_root, prepared, app, renderer))

@@ -2,6 +2,7 @@
 
 mod assets;
 mod binding;
+#[cfg(all(not(target_arch = "wasm32"), any(test, feature = "devtools-probes")))]
 pub mod blend_tree_evidence;
 mod events;
 mod pose;

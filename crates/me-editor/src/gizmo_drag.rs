@@ -220,6 +220,7 @@ pub fn update_gizmo_hover(
 }
 
 /// Try to start a 3D Gizmo drag on left-click inside `scene_view`.
+#[cfg(any(test, feature = "qa-harness"))]
 pub fn try_begin_gizmo_drag(
     cursor: [f32; 2],
     vp_rect: UiRect,

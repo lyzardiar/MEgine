@@ -176,8 +176,10 @@ impl EditorState {
         app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.end_nav_editing(world));
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub(crate) fn flush_game_input(&mut self, app: &mut App) { self.flush_game_input_frame(app, 0.0, &[], None); }
 
+    #[cfg(any(not(windows), test, feature = "qa-harness"))]
     pub(crate) fn flush_game_input_frame(&mut self, app: &mut App, dt: f32, pads: &[(GamepadId, GamepadState)], window: Option<&Window>) {
         self.flush_game_input_frame_with(app, dt, pads, window, |_, _, _, _| {});
     }

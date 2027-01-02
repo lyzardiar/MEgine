@@ -39,6 +39,7 @@ pub(super) struct LastGood {
     resident: bool,
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 pub(crate) fn preview_state(state: &EditorState) -> Option<(&'static str, [u8; 32])> {
     let doc = state.surface_preview.graph.as_ref().filter(|doc| doc.current(state))?;
     let last = doc.published()?;

@@ -1,11 +1,23 @@
+#[cfg(not(any(test, feature = "qa-harness")))]
+mod qa_disabled;
+#[cfg(not(any(test, feature = "qa-harness")))]
+pub use qa_disabled::{Options, USAGE};
+
+#[cfg(any(test, feature = "qa-harness"))]
 use crate::physics_3d_joints_replay::ReplayCase;
+#[cfg(any(test, feature = "qa-harness"))]
 use me_base::Vec2;
+#[cfg(any(test, feature = "qa-harness"))]
 use me_scene::particle_subemitter_evidence::{ACTIONS, Budgets, COLLISION_QUERY_BUDGET, SESSION_CAPACITY, STEP_BUDGET, TRAIL_BUDGET, TRAIL_EVIDENCE};
+#[cfg(any(test, feature = "qa-harness"))]
 use std::ffi::OsString;
+#[cfg(any(test, feature = "qa-harness"))]
 use std::path::PathBuf;
 
+#[cfg(any(test, feature = "qa-harness"))]
 mod animator_trace;
 
+#[cfg(any(test, feature = "qa-harness"))]
 pub const USAGE: &str = "\
 Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXELS]
                  [--headless-capture [PNG]] [--frame-debug-capture DIR [--replay-step N]]
@@ -88,6 +100,7 @@ Each script entry advances one fixed step. Frame([...]) groups events into that 
 StepMs(N) advances the unscaled Canvas input clock.
 Clicks and script pointer events use top-left physical pixels.";
 
+#[cfg(any(test, feature = "qa-harness"))]
 pub struct Options {
     pub project: PathBuf,
     pub explicit_project: bool,
@@ -152,18 +165,21 @@ pub struct Options {
     pub localization_replay: Option<(PathBuf, PathBuf)>,
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 pub struct ScreenReaderReplay {
     pub script: PathBuf,
     pub report: PathBuf,
     pub evidence: bool,
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BenchmarkFrames {
     pub warmup: u32,
     pub samples: u32,
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 impl Options {
     pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Option<Self>, String> {
         Self::parse_with_audio_report(args, std::env::var_os("ME_AUDIO_UE_REPORT").map(PathBuf::from))
@@ -467,7 +483,7 @@ impl Options {
             (true, Some(_)) => return Err("--nographics --out conflicts with --headless-capture".into()),
             (true, None) if options.physics_2d_one_way_report.is_none() && options.audio_report.is_none() && options.animated_tiles_report.is_none() && options.physics_3d_joints_replay.is_none()
                 && options.particle_2d_subemitters_report.is_none() && options.screen_reader_replay.is_none() && options.localization_replay.is_none() && options.static_mesh_lod_plan.is_none()
-                && options.cooked_physics_report_flag().is_none() && options.animator_blend_tree_1d_trace.is_none() && options.audio_capture.is_none() => return Err("--nographics requires --out DIR".into()),
+                && options.cooked_physics_report_flag().is_none() && options.animator_blend_tree_1d_trace.is_none() && options.audio_capture.is_none() && options.hub_result.is_none() => return Err("--nographics requires --out DIR".into()),
             (true, None) => {}
             (false, Some(_)) => return Err("--out requires --nographics".into()),
             (false, None) => {}
@@ -716,38 +732,46 @@ impl Options {
     pub fn is_headless(&self) -> bool { self.gpu_profile_report.is_some() || self.audio_capture.is_some() || self.has_replay_output() }
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 fn reject_if(condition: bool, message: impl Into<String>) -> Result<(), String> {
     if condition { Err(message.into()) } else { Ok(()) }
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 fn has_ext(path: &std::path::Path, ext: &str) -> bool {
     path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case(ext))
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 fn non_empty_path(value: OsString, error: &str) -> Result<PathBuf, String> {
     if value.is_empty() { Err(error.into()) } else { Ok(PathBuf::from(value)) }
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 fn require_ext_path(value: OsString, ext: &str, error: &str) -> Result<PathBuf, String> {
     let path = PathBuf::from(value);
     reject_if(!has_ext(&path, ext), error)?;
     Ok(path)
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 fn ensure_distinct(target: &std::path::Path, others: &[&Option<PathBuf>], error: &str) -> Result<(), String> {
     reject_if(others.iter().any(|path| path.as_deref() == Some(target)), error)
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 fn unsigned_integer(value: OsString, flag: &str) -> Result<u32, String> {
     value.to_str().and_then(|value| value.parse().ok())
         .ok_or_else(|| format!("{flag} requires a non-negative 32-bit integer, got {value:?}"))
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 fn dimension(value: OsString, flag: &str) -> Result<u32, String> {
     value.to_str().and_then(|value| value.parse().ok()).filter(|&size| size > 0)
         .ok_or_else(|| format!("{flag} requires a positive integer, got {value:?}"))
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 fn click_position(value: OsString) -> Result<Vec2, String> {
     let position = value.to_str().and_then(|value| {
         let (x, y) = value.split_once(',')?;

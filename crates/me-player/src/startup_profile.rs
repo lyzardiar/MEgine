@@ -1,4 +1,6 @@
 //! Startup workers for ordinary headless captures and the shared timeline for fixed-frame GPU reports.
+#[cfg(any(test, feature = "qa-harness"))]
+mod imp {
 use crate::{args::Options, presentation::ProjectEnvironment};
 use me_gpu::{GpuDevice, GpuDeviceConfig};
 use serde::Serialize;
@@ -342,5 +344,28 @@ mod tests {
         assert_eq!(stages[1]["end_ms"], 1.75);
         assert!(stages.windows(2).all(|pair| pair[0]["end_ms"] == pair[1]["start_ms"]));
         assert_eq!(stages[2]["end_ms"], startup["before_loop_ms"]);
+    }
+}
+}
+
+#[cfg(any(test, feature = "qa-harness"))]
+pub(crate) use imp::StartupProfile;
+
+#[cfg(not(any(test, feature = "qa-harness")))]
+#[derive(Default)]
+pub(crate) struct StartupProfile;
+
+#[cfg(not(any(test, feature = "qa-harness")))]
+impl StartupProfile {
+    pub(crate) fn start(_options: &crate::args::Options, _origin: std::time::Instant) -> Result<Self, String> {
+        Ok(Self)
+    }
+
+    pub(crate) fn mark(&mut self, _name: &'static str) {}
+
+    pub(crate) fn launch(&mut self, _project: &std::path::Path, _legacy: bool, _disable_timestamp_query: bool) {}
+
+    pub(crate) fn environment(&mut self, project: &std::path::Path) -> crate::presentation::ProjectEnvironment {
+        crate::presentation::ProjectEnvironment::load(project)
     }
 }

@@ -40,6 +40,7 @@ impl EditorInputController {
         self.route_key(EditorKeyInput { code, pressed: event.state.is_pressed(), repeat: event.repeat, text: event.text.as_deref() }, state, app, renderer);
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub fn handle_ime_commit(&self, text: &str, state: &mut EditorState) { handle_ime_commit(state, text); }
 }
 

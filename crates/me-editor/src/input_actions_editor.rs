@@ -5,6 +5,7 @@ use me_platform::{Modifiers, action_model::{INPUT_ACTIONS_PATH, ModifierMask}, i
 use me_ui::{FlexDir, UiNodeId, UiStyle, UiTree, WidgetKind, icons::lucide as ic};
 use winit::{event::{ElementState, MouseButton}, keyboard::{KeyCode, ModifiersState}};
 
+#[cfg(any(test, feature = "qa-harness"))]
 #[path = "input_actions_editor_checks.rs"]
 pub(crate) mod checks;
 

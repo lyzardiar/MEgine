@@ -109,6 +109,7 @@ fn utf16_byte_offset(line: &str, mut units: usize) -> usize {
     line.len()
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 pub(crate) fn show_completions(state: &mut EditorState) {
     if let Some(doc) = state.code.current() {
         doc.buffer.set(doc.buffer.text.len(), false);

@@ -6,17 +6,25 @@ mod dap;
 mod files;
 mod inspection;
 mod native;
+#[cfg(any(test, feature = "qa-harness"))]
 pub(crate) use native::advance_clock_frame;
 mod navigation;
 mod view;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use console::{build_stack_rows, detail_actions, jump_command, jump_command_with, paused_wheel, stack_count};
+pub(crate) use console::{build_stack_rows, detail_actions, jump_command, paused_wheel, stack_count};
+#[cfg(any(test, feature = "qa-harness"))]
+pub(crate) use console::jump_command_with;
+#[cfg(any(test, feature = "qa-harness"))]
 pub(crate) use dap::BridgeTiming;
-pub(crate) use native::{keep_alive, with_pause_callback};
+pub(crate) use native::keep_alive;
+#[cfg(any(test, feature = "qa-harness"))]
+pub(crate) use native::with_pause_callback;
 pub(crate) use native::{NativePauseFrame, route_window_event};
-pub(crate) use navigation::{code_command as code_chat_command, display_path, edit_project_text_file, edit_text_file, open_source, open_source_with, reap, source_file};
+pub(crate) use navigation::{code_command as code_chat_command, display_path, edit_project_text_file, edit_text_file, open_source, reap, source_file};
+#[cfg(any(test, feature = "qa-harness"))]
+pub(crate) use navigation::open_source_with;
 pub(crate) use view::{attach_popover, build_paused_banner, build_status_pill, inspector_lock, paused_height, play_badge, status_hover};
 
 use crate::{external_project_ui::Shortcut, state::{EditorState, FocusPanel, FocusedInput}, theme_ext::OpenMenu};
@@ -69,7 +77,9 @@ pub(crate) trait DebugService {
     fn inspect(&self, _pause_id: u64, _command: ScriptDebugCommand) -> Option<mpsc::Receiver<InspectionReply>> { None }
     fn detach(&self) {}
     fn take_disconnect(&self) -> Option<Disconnect> { None }
+    #[cfg(any(test, feature = "qa-harness"))]
     fn last_hit(&self) -> Option<dap::HitClock> { None }
+    #[cfg(any(test, feature = "qa-harness"))]
     fn measure_bridge_latency(&self) -> Option<mpsc::Receiver<BridgeTiming>> { None }
 }
 
@@ -133,7 +143,9 @@ impl ScriptDebugUiState {
 
     pub(crate) fn port(&self) -> Option<u16> { self.service.as_ref().map(|service| service.port()) }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub(crate) fn last_hit(&self) -> Option<dap::HitClock> { self.service.as_ref()?.last_hit() }
+    #[cfg(any(test, feature = "qa-harness"))]
     pub(crate) fn measure_bridge_latency(&self) -> Option<mpsc::Receiver<BridgeTiming>> { self.service.as_ref()?.measure_bridge_latency() }
 
     pub(crate) fn enable_native_controls(&mut self) { self.native = cfg!(windows); }

@@ -40,6 +40,7 @@ pub(crate) fn validate(size: [u32; 2], device_limit: u32) -> Result<(), &'static
     Ok(())
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 pub(crate) fn parse_size(text: &str, device_limit: u32) -> Result<[u32; 2], &'static str> {
     let (w, h) = text
         .split_once(['x', 'X', '×'])

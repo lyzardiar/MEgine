@@ -206,6 +206,7 @@ impl EditorState {
         }
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub fn navigate_to_subdir(&mut self, rel: &str) {
         let dir = if rel.is_empty() { self.assets_root.clone() } else { self.assets_root.join(rel) };
         if dir.is_dir() {
@@ -258,6 +259,7 @@ impl EditorState {
         self.refresh_disk_entries();
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub fn project_items(&self) -> Vec<DiskAssetEntry> {
         let results = self.project_matches();
         self.project_view(results.as_deref()).iter().cloned().collect()

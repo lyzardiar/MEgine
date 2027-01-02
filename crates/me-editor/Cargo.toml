@@ -8,6 +8,7 @@ description = "MEngine v2 Layer-5 pure-Rust native editor built 100% on dogfoode
 
 [features]
 canvas-layout-replay = ["me-ui-bridge/canvas-layout-replay"]
+qa-harness = ["me-scene/render-evidence", "me-ui-bridge/devtools-probes", "me-ui-bridge/legacy-scene-import", "me-physics/qa-harness", "me-scene-importer/qa-harness"]
 
 [dependencies]
 glam.workspace = true
@@ -31,7 +32,7 @@ me-asset = { workspace = true, default-features = true }
 me-gpu.workspace = true
 pollster.workspace = true
 me-ui = { workspace = true, default-features = true }
-me-ui-bridge = { workspace = true, default-features = true, features = ["legacy-scene-import"] }
+me-ui-bridge = { workspace = true, default-features = true }
 me-render = { workspace = true, default-features = true }
 me-scene = { workspace = true, default-features = true, features = ["probe-baking"] }
 me-scene-importer.workspace = true
@@ -57,6 +58,12 @@ serde.workspace = true
 serde_json.workspace = true
 winit.workspace = true
 tracing.workspace = true
+
+[dev-dependencies]
+me-scene = { workspace = true, features = ["render-evidence"] }
+me-ui-bridge = { workspace = true, features = ["devtools-probes", "legacy-scene-import"] }
+me-physics = { workspace = true, features = ["qa-harness"] }
+me-scene-importer = { workspace = true, features = ["qa-harness"] }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }

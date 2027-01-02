@@ -186,5 +186,7 @@ pub(super) fn build(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, entity
     tree.add_child(section, row);
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 mod verification;
+#[cfg(any(test, feature = "qa-harness"))]
 pub(crate) use verification::verify_authoring;

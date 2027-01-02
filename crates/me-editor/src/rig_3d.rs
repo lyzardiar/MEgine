@@ -98,6 +98,7 @@ fn sample(state: &EditorState, app: &App, entity: Entity) -> Option<Result<Arc<R
     Some(sample_config(state, app, entity, config))
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 pub(crate) fn validate_capture_preview(state: &EditorState, app: &App, entity: Entity, seconds: f32) -> Result<(), String> {
     if state.rig_3d.time != Some((entity, seconds)) {
         return Err(match state.rig_3d.time {

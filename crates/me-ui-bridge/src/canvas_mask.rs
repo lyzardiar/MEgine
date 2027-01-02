@@ -37,6 +37,7 @@ pub enum CanvasImageAlphaUnavailable {
 }
 
 impl CanvasImageAlphaSnapshot {
+    #[cfg(any(test, feature = "devtools-probes"))]
     pub(crate) fn probe(source: me_asset::SpriteRegion, backing: CanvasSprite, sampling: SpriteSampling, version: u64, alpha: Arc<[u8]>) -> Self {
         let sampler = CpuMaskSampler::new(alpha, backing.texture_size, backing.rect_px, sprite_filter(source.filter_mode))
             .expect("valid probe Sprite Alpha bounds or payload");
@@ -95,6 +96,7 @@ impl CanvasMaskAssets {
         self.sprites.insert(SpriteReference { guid: None, path: path.into(), slice_id: 0 }, MaskSprite::new(sprite, Arc::from(alpha)));
     }
 
+    #[cfg(any(test, feature = "devtools-probes"))]
     pub(crate) fn insert_image_alpha_probe(&mut self, path: &str, source: Result<CanvasImageAlphaSnapshot, CanvasImageAlphaUnavailable>) {
         self.image_alpha.insert(SpriteReference { guid: None, path: path.into(), slice_id: 0 }, source);
     }

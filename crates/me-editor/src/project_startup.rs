@@ -29,12 +29,16 @@ pub(crate) struct Startup {
     pub no_activate: bool,
     pub disable_timestamp_query: bool,
     pub dap_port: Option<u16>,
+    #[cfg(any(test, feature = "qa-harness"))]
     pub screen_reader: Option<crate::headless_screen_reader::Options>,
+    #[cfg(not(any(test, feature = "qa-harness")))]
+    pub screen_reader: Option<()>,
 }
 
 impl Startup {
     pub fn parse(args: &[OsString]) -> Result<Self> { Self::parse_with_mode(args, false) }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub(crate) fn parse_capture(args: &[OsString]) -> Result<Self> { Self::parse_with_mode(args, true) }
 
     fn parse_with_mode(args: &[OsString], capture: bool) -> Result<Self> {
@@ -66,11 +70,19 @@ impl Startup {
             return Err(ProjectError::new("InvalidArgument", "--profiler, --profiler-gpu and --no-activate require a native editor window and cannot be used with --nographics"));
         }
         let screen_reader = if capture { None } else {
+            #[cfg(any(test, feature = "qa-harness"))]
             match (value("--canvas-screen-reader-script")?, value("--canvas-screen-reader-report")?) {
                 (Some(script), Some(report)) if nographics => Some(crate::headless_screen_reader::Options::new(args, script, report)?),
                 (Some(_), Some(_)) => return Err(ProjectError::new("InvalidArgument", "Canvas screen reader replay requires --nographics")),
                 (None, None) => None,
                 _ => return Err(ProjectError::new("InvalidArgument", "--canvas-screen-reader-script and --canvas-screen-reader-report must be supplied together")),
+            }
+            #[cfg(not(any(test, feature = "qa-harness")))]
+            {
+                if args.iter().any(|arg| arg.to_str().is_some_and(|s| s.starts_with("--canvas-screen-reader-"))) {
+                    return Err(ProjectError::new("InvalidArgument", "Canvas screen reader replay requires building me-editor with --features qa-harness."));
+                }
+                None
             }
         };
         let project = value("--project")?;
@@ -146,6 +158,7 @@ fn project_path(scene: &me_project::SceneLocation) -> PathBuf {
     if scene.relative.extension().is_some_and(|extension| extension == "mscene") { scene.relative.clone() } else { scene.absolute.clone() }
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 pub(crate) fn run_headless(mut state: crate::state::EditorState, scene: Option<PathBuf>, mut reporter: StartupReporter, options: Option<crate::headless_screen_reader::Options>) -> Result<()> {
     let mut app = crate::build_editor_app(true);
     crate::preview_lighting::restore(&mut state, &mut app);
@@ -165,6 +178,24 @@ pub(crate) fn run_headless(mut state: crate::state::EditorState, scene: Option<P
         if let Err(report_error) = reporter.failed(&error) { eprintln!("{report_error}"); }
         return Err(error);
     }
+    reporter.ready()
+}
+
+#[cfg(not(any(test, feature = "qa-harness")))]
+pub(crate) fn run_headless(mut state: crate::state::EditorState, scene: Option<PathBuf>, mut reporter: StartupReporter, _options: Option<()>) -> Result<()> {
+    let mut app = crate::build_editor_app(true);
+    crate::preview_lighting::restore(&mut state, &mut app);
+    if let Err(error) = state.mixer.sync(&mut app) { state.log("WARN", error); }
+    state.sync_game_layout(&mut app);
+    if let Some(path) = scene {
+        if let Err(err) = state.open_scene_document(&path, &mut app) {
+            let err = ProjectError::at("SceneCorruptOrUnsupported", &path, err);
+            if let Err(report_error) = reporter.failed(&err) { eprintln!("{report_error}"); }
+            return Err(err);
+        }
+        state.apply_project_environment_for_scene(&path, None);
+    }
+    app.tick_edit_only();
     reporter.ready()
 }
 

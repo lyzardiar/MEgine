@@ -5,6 +5,7 @@ mod surface;
 
 pub(crate) use surface::build_surface;
 pub(crate) use object::refresh as refresh_object;
+#[cfg(any(test, feature = "qa-harness"))]
 pub(crate) use object::refresh_geometry as refresh_object_geometry;
 
 use crate::{canvas_binding_ui::wrapped_label, insp_widgets, kit, nav_actions, state::EditorState, theme_ext::{hex, pk}, tool_state::FocusedInput};

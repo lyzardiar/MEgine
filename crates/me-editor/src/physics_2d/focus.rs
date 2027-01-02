@@ -89,6 +89,7 @@ impl<'a> FocusRegistration<'a> {
     }
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 pub(crate) fn register(tree: &mut UiTree, app: &App, state: &EditorState) {
     let mut focus = FocusRegistration::new(app, state);
     if !focus.active { return; }

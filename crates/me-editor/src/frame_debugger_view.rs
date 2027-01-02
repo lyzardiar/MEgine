@@ -145,12 +145,14 @@ pub(crate) fn viewport_overlay(id: u32, scene: &ExtractedScene, size: [u32; 2], 
 }
 
 impl EditorCompositor {
+    #[cfg(any(test, feature = "qa-harness"))]
     pub(crate) fn render_frame_with_debugger(&mut self, scenes: &[(u32, &ExtractedScene, u32, u32)], overlay: ViewportOverlayConfig,
         state: &mut EditorState, paint: &PaintOutput, swapchain_view: &wgpu::TextureView, swapchain_size: [u32; 2]) -> Option<Frame2dStats> {
         let lod = self.plan_lod_views(scenes, state);
         self.render_frame_with_view_plans(scenes, overlay, state, paint, swapchain_view, swapchain_size, &lod)
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub(crate) fn render_frame_with_view_plans(&mut self, scenes: &[(u32, &ExtractedScene, u32, u32)], overlay: ViewportOverlayConfig,
         state: &mut EditorState, paint: &PaintOutput, swapchain_view: &wgpu::TextureView, swapchain_size: [u32; 2], lod: &LodViewportPlans) -> Option<Frame2dStats> {
         self.render_planned(scenes, overlay, state, paint, swapchain_view, swapchain_size, lod, None)
@@ -278,6 +280,7 @@ impl EditorCompositor {
         }))
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub(crate) fn freeze_game_capture(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, slot: me_ui::UiRect)
         -> Result<me_render::frame_debugger::FrozenFrameSession, String>
     {

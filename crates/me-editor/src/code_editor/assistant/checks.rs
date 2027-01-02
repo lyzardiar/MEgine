@@ -41,7 +41,10 @@ pub(crate) fn start(state: &mut EditorState, check: Check) -> Result<(), String>
     thread::Builder::new().name("chat-local-check".into()).stack_size(8 * 1024 * 1024).spawn(move || {
         let report = match check {
             Check::Project => project(&root, &assets, &cancelled),
+            #[cfg(any(test, feature = "qa-harness"))]
             Check::Approvals => crate::headless::replay_chat_approval(Some(&root), &cancelled),
+            #[cfg(not(any(test, feature = "qa-harness")))]
+            Check::Approvals => Err("Approval replay requires building me-editor with --features qa-harness.".into()),
         };
         if !cancelled.load(Ordering::Relaxed) { let _ = send.send(report); }
     }).map_err(|_| "Could not start the local check.")?;

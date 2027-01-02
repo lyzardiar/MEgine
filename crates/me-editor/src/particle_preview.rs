@@ -308,6 +308,7 @@ impl ParticlePreview {
 
     pub(crate) fn frame(&self) -> u64 { self.completed.as_ref().map_or(0, |frame| frame.frame) }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub(crate) fn generation(&self) -> u64 { self.generation }
 
     fn enabled(&self) -> bool { !self.suspended && self.target.as_ref().is_some_and(|target| target.error.is_none()) }
@@ -508,6 +509,7 @@ impl ParticlePreview {
 
     pub(crate) fn seed(&self) -> Option<u32> { self.completed.as_ref().map(|frame| frame.seeds.parent) }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub(crate) fn sampled_emitter(&self, entity: Entity) -> Option<(&ParticleSimulation2D, u64)> {
         let target = self.target.as_ref()?;
         let key = if target.entity == entity { scene::EMITTER }
@@ -515,6 +517,7 @@ impl ParticlePreview {
         Some((self.completed.as_ref()?.simulation.two_d()?, key))
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub(crate) fn motion_samples(&self) -> Vec<me_vfx::ParticleMotionSample2D> {
         self.completed.as_ref().and_then(|frame| frame.simulation.two_d()).map_or_else(Vec::new, |sim| sim.motion_samples(scene::EMITTER))
     }

@@ -332,6 +332,7 @@ impl AnimationRuntime2D {
         self.pending_restarts.get_mut(&entity).or_else(|| self.players.get_mut(&entity))
     }
 
+    #[cfg(all(not(target_arch = "wasm32"), any(test, feature = "devtools-probes")))]
     pub(super) fn animator_evidence(&self, entity: Entity) -> Option<(&AnimatorController, &[super::AnimationWrite2D])> {
         let player = self.players.get(&entity)?;
         Some((player.animator()?, player.frozen_source()))

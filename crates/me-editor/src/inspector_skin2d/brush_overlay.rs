@@ -1,6 +1,7 @@
 //! Scene-only marks and read-only evidence from the live weight prediction.
 use super::*;
 use me_ui::UiRect;
+#[cfg(any(test, feature = "qa-harness"))]
 use serde_json::{Value, json};
 
 const CURRENT: [f32; 4] = crate::theme_ext::hex(0x38BDF8);
@@ -58,6 +59,7 @@ impl<'a> Preview<'a> {
     }
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 pub(crate) fn weight_brush_probe(state: &EditorState, app: &App, view: UiRect) -> Value {
     let brush = &state.skin2d.brush;
     let preview = Preview::new(state, app, view);

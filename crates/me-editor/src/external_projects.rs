@@ -1,5 +1,6 @@
 pub(crate) mod cocos;
 pub(crate) mod inspect;
+#[cfg(any(test, feature = "qa-harness"))]
 mod replay;
 mod registry;
 mod report;
@@ -11,13 +12,22 @@ use serde::Serialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-use cocos::{Asset, AssetIndex, Reference, Scene};
+use cocos::{AssetIndex, Reference, Scene};
+#[cfg(any(test, feature = "qa-harness"))]
+use cocos::Asset;
 pub(crate) use registry::{JobResult, Registry, default_export_dir};
 #[cfg(not(test))]
 pub(crate) use registry::settings_dir as user_settings_dir;
 pub(crate) use report::{Issue, Report};
 pub(crate) fn run_if_requested(args: &[std::ffi::OsString]) -> bool {
-    inspect::run_if_requested(args) || replay::run_if_requested(args)
+    if inspect::run_if_requested(args) {
+        return true;
+    }
+    #[cfg(any(test, feature = "qa-harness"))]
+    if replay::run_if_requested(args) {
+        return true;
+    }
+    false
 }
 use source::{ReadError, Source};
 
@@ -96,6 +106,7 @@ impl Session {
 
     pub fn export_report(&self, path: &Path) -> Result<(), String> { report::export(&self.report(), Some(&self.root), self.probe.creator_engine.as_deref(), path) }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub fn list_tree(&self, directory: &str, cursor: usize) -> Page<&Asset> {
         let assets = self.data.assets.entries();
         let folder = assets.iter().find(|asset| asset.directory && asset.id == directory).map_or(directory, |asset| &asset.path);
@@ -115,6 +126,7 @@ impl Session {
         page(self, cursor, scene_refs.chain(self.data.assets.references(owner)))
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub fn read_hierarchy(&self, scene_id: &str, parent_id: Option<&str>, cursor: usize) -> Page<&cocos::Node> {
         let scene = self.data.scenes.iter().find(|scene| scene.id == scene_id);
         let rows = scene.into_iter().flat_map(|scene| match parent_id {

@@ -96,6 +96,7 @@ pub(crate) fn reveal_focus(tree: &UiTree, state: &mut EditorState) -> bool {
     true
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 pub(crate) fn focus_id(state: &EditorState) -> Option<&str> {
     (state.focus_panel == FocusPanel::Inspector).then_some(state.virtual_camera.focus.as_deref()).flatten()
 }

@@ -118,6 +118,7 @@ struct SpriteCacheEntry {
     path: PathBuf,
     stamp: SpriteStamp,
     sprite: Option<LoadedSprite>,
+    #[cfg(any(test, feature = "qa-harness"))]
     atlas: Option<me_render::sprite_assets::SpriteAtlasBinding>,
     world_normal_bound: bool,
     diagnostic: Option<SpriteAssetProblem>,
@@ -192,6 +193,7 @@ impl CanvasPreview {
 
     pub(crate) fn importer_lit_scene(&self) -> Option<&me_render::ExtractedScene> { self.normal_preview.scene() }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub(crate) fn scene_canvas_runtime(&self) -> &CanvasRuntime { &self.scene_runtime }
 
     pub(crate) fn resolved_sprite(&self, reference: &SpriteReference) -> Option<LoadedSprite> {
@@ -206,10 +208,12 @@ impl CanvasPreview {
         });
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub(crate) fn sprite_atlas_binding(&self, reference: &SpriteReference) -> Option<&me_render::sprite_assets::SpriteAtlasBinding> {
         self.textures.get(&(reference.guid, reference.slice_id))?.get(&reference.path)?.atlas.as_ref()
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub(crate) fn set_replay_atlas_draw_filter(&mut self, state: &mut EditorState, renderer: &mut SceneRenderer, reference: &SpriteReference,
         filter: me_asset::SpriteFilterMode) -> Result<me_gpu::QuadFilter, String>
     {
@@ -222,6 +226,7 @@ impl CanvasPreview {
 
     pub(crate) fn scene_glyph_atlas(&self) -> Option<&GlyphAtlas> { self.scene_glyphs.atlas.as_ref() }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub(crate) fn scene_frame(&self) -> &me_ui_bridge::CanvasFrame { self.scene_runtime.frame() }
 
     pub(crate) fn primitives(&self, view_id: u32) -> &[OrderedPrimitive] {
@@ -804,6 +809,7 @@ impl CanvasPreview {
             .unwrap_or_else(|| state.project_root.join(&reference.path));
         let missing_key = (reference.guid, reference.path.clone(), reference.slice_id);
         let mut sprite = None;
+        #[cfg(any(test, feature = "qa-harness"))]
         let mut atlas = None;
         let mut diagnostic = None;
         match assets.as_mut().map_err(|error| error.clone()).and_then(|assets| {
@@ -814,9 +820,12 @@ impl CanvasPreview {
         }) {
             Ok((loaded, sampling)) => {
                 match sampling {
+                    #[cfg(any(test, feature = "qa-harness"))]
                     SpriteSampling::Atlas(sample) => atlas = Some(me_render::sprite_assets::SpriteAtlasBinding {
                         guid: sample.guid, generation: sample.content_key, page: sample.page,
                     }),
+                    #[cfg(not(any(test, feature = "qa-harness")))]
+                    SpriteSampling::Atlas(_) => {}
                     SpriteSampling::SourceFallback { atlas, reason, .. } => {
                         state.canvas_controls.mask_fallbacks.insert(reference.clone(), (atlas.guid, reason.clone()));
                         diagnostic = Some(SpriteAssetProblem::SourceFallback(reason));
@@ -839,7 +848,7 @@ impl CanvasPreview {
             },
         }
         let stamp = sprite_stamp(&path);
-        entries.insert(reference.path, SpriteCacheEntry { path, stamp, sprite, atlas, diagnostic, world_normal_bound: world });
+        entries.insert(reference.path, SpriteCacheEntry { path, stamp, sprite, #[cfg(any(test, feature = "qa-harness"))] atlas, diagnostic, world_normal_bound: world });
     }
 }
 

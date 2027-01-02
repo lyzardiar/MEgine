@@ -109,6 +109,7 @@ pub(crate) fn context_label(state: &EditorState) -> Option<String> {
 }
 
 impl Snapshot {
+    #[cfg(any(test, feature = "qa-harness"))]
     pub(crate) fn matches_file(&self, relative: &str, source: &str) -> bool {
         self.relative == relative && self.range == (0..source.len()) && self.source == source
     }
@@ -155,6 +156,7 @@ impl Snapshot {
     }
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 pub(crate) fn capture_review(state: &mut EditorState, paths: &[PathBuf]) -> me_project::Result<()> {
     state.agent.ui.code = Chat::default();
     for path in paths { attach_file(state, path); }

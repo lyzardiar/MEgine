@@ -117,8 +117,7 @@ impl Attempt {
             .stdin(Stdio::null()).stdout(stdout).stderr(stderr);
         if request.headless {
             match request.role {
-                Role::Editor => { command.arg("--nographics"); }
-                Role::Player => { command.args(["--width", "1280", "--height", "720", "--headless-capture"]).arg(dir.join("capture.png")); }
+                Role::Editor | Role::Player => { command.arg("--nographics"); }
                 Role::Cli => unreachable!("CLI cannot launch a scene"),
             }
         }

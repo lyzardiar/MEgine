@@ -99,18 +99,22 @@ impl EditorCompositor {
         views
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub(crate) fn resolved_sprite(&self, reference: &me_render::sprite_assets::SpriteReference) -> Option<me_render::sprite_assets::LoadedSprite> {
         self.canvas.resolved_sprite(reference)
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub(crate) fn sprite_atlas_binding(&self, reference: &me_render::sprite_assets::SpriteReference) -> Option<&me_render::sprite_assets::SpriteAtlasBinding> {
         self.canvas.sprite_atlas_binding(reference)
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub(crate) fn prepare_capture_maps(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState) {
         self.project_maps.sync(&mut app.world, state, &mut self.scene_renderer, true);
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub(crate) fn prepare_viewports(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, paint: &PaintOutput) -> (crate::ViewportSceneSlot, crate::ViewportSceneSlot, crate::ViewportSceneSlot) {
         state.sync_environment_hdr(&mut self.scene_renderer);
         state.sync_reflection_probe(app, &mut self.scene_renderer);
@@ -243,10 +247,12 @@ impl EditorCompositor {
         (scene, mesh, game)
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub(crate) fn capture_game(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, slot: me_ui::UiRect) -> Result<image::RgbaImage, Box<dyn std::error::Error>> {
         self.capture_game_with_particles(app, state, slot).map(|(image, _)| image)
     }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub(crate) fn capture_game_with_particles(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, slot: me_ui::UiRect)
         -> Result<(image::RgbaImage, Vec<me_render::particle_2d_frame::ParticleEmitterDrawStats2D>), Box<dyn std::error::Error>>
     {

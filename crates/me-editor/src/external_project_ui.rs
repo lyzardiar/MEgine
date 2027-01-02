@@ -7,6 +7,7 @@ mod link;
 mod input;
 mod preferences;
 mod view;
+#[cfg(any(test, feature = "qa-harness"))]
 mod replay;
 mod read_only_link;
 
@@ -24,10 +25,13 @@ use std::sync::{Arc, mpsc};
 use winit::window::Window;
 
 pub(crate) use host::{browse_directory, command, open_cli, poll_window, render_window, schedule_native};
-use host::{focus_file, native_preflight, poll_effect};
+use host::{focus_file, native_preflight};
+#[cfg(any(test, feature = "qa-harness"))]
+use host::poll_effect;
 pub(crate) use input::{key, motion, pointer, text, wheel};
 use model::*;
 pub(crate) use preferences::Shortcut;
+#[cfg(any(test, feature = "qa-harness"))]
 pub(crate) use replay::verify;
 pub(crate) use view::{attach, workspace};
 

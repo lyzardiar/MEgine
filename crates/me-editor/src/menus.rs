@@ -684,6 +684,7 @@ pub(crate) fn hierarchy_item_current(tree: &UiTree, point: [f32; 2], state: &Edi
     }
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 pub(crate) fn add_component_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
     crate::component_search::entries(state, app).0
 }

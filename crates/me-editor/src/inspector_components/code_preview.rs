@@ -139,6 +139,7 @@ impl Cache {
 /// Native frames always poll without blocking. A single offscreen image has
 /// no next frame, so let the worker finish and request a fresh layout once.
 /// Waiting on the reply also covers a superseded job already in flight.
+#[cfg(any(test, feature = "qa-harness"))]
 pub(crate) fn settle_for_capture(tree: &UiTree, timeout: Duration) -> bool {
     if !tree.iter().any(|(_, node)| node.name == "AssetCodePreview") { return false; }
     CACHE.with(|cell| {

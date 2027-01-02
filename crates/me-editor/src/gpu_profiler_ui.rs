@@ -194,6 +194,7 @@ impl View {
 
     pub(crate) fn frame(&self, frame: u64) -> Option<&Frame> { self.frames.get(&frame).map(|row| &row.data) }
 
+    #[cfg(any(test, feature = "qa-harness"))]
     pub(crate) fn frame_target(&self, frame: u64) -> Option<Target> { self.frames.get(&frame).map(|row| row.target) }
 
     pub(crate) fn prune_before(&mut self, frame: u64) {

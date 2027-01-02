@@ -66,6 +66,7 @@ impl CanvasScreenPlan {
         self.cameras.iter().copied().enumerate().find(|(_, camera)| camera.entity == Some(entity))
     }
 
+    #[cfg(any(test, feature = "devtools-probes"))]
     pub(crate) fn cameras(&self) -> &[CanvasScreenCamera] { &self.cameras }
 
     pub(crate) fn is_presented_auxiliary(&self, entity: Entity) -> bool { self.presented_auxiliary.contains(&entity) }

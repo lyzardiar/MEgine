@@ -2,7 +2,9 @@
 
 use crate::{CanvasFrame, CanvasSprite, canvas_toggle::visual_target};
 use bevy_ecs::prelude::*;
-use me_render::{SceneRenderer, sprite_assets::{CanvasSwapAssetIssue, LoadedSprite, SpriteAssets, SpriteAtlasBinding, SpriteReference}};
+use me_render::{SceneRenderer, sprite_assets::{CanvasSwapAssetIssue, LoadedSprite, SpriteAssets, SpriteReference}};
+#[cfg(any(test, feature = "devtools-probes"))]
+use me_render::sprite_assets::SpriteAtlasBinding;
 use me_scene::{CanvasSpriteRef, CanvasSpriteSlots, UiButton, UiImage, UiToggle};
 use me_ui::SelectableVisualState;
 use std::{collections::{BTreeSet, HashMap}, path::{Path, PathBuf}, time::Duration};
@@ -106,6 +108,7 @@ pub struct CanvasSpriteSwapAssets {
 }
 
 struct NativePublication {
+    #[cfg(any(test, feature = "devtools-probes"))]
     bindings: HashMap<SpriteReference, SpriteAtlasBinding>,
     project: PathBuf,
     host_epoch: Option<u64>,
@@ -150,15 +153,23 @@ impl CanvasSpriteSwapAssets {
             *assets = None;
         }
         let assets = assets.get_or_insert_with(|| SpriteAssets::open(project));
+        #[cfg(any(test, feature = "devtools-probes"))]
         let mut bindings = HashMap::new();
         let samples = Self::load_samples(references, |reference| {
             let (sprite, binding) = assets.as_mut().map_err(|_| CanvasSwapAssetIssue::NotReady)?.resolve_canvas_swap_with_binding(renderer, reference)?;
+            #[cfg(any(test, feature = "devtools-probes"))]
             if let Some(binding) = binding { bindings.insert(reference.clone(), binding); }
+            #[cfg(not(any(test, feature = "devtools-probes")))]
+            let _ = binding;
             renderer.bind_sprite_asset(sprite);
             Ok(sprite)
         });
         let refresh_generation = assets.as_ref().ok().map(SpriteAssets::refresh_generation);
-        world.insert_resource(Self { samples, native: Some(NativePublication { bindings, project: project.into(), host_epoch, refresh_generation, last_scan: now }) });
+        world.insert_resource(Self { samples, native: Some(NativePublication {
+            #[cfg(any(test, feature = "devtools-probes"))]
+            bindings,
+            project: project.into(), host_epoch, refresh_generation, last_scan: now
+        }) });
     }
 
     pub fn sync_with(world: &mut World, mut resolve: impl FnMut(&SpriteReference) -> Result<LoadedSprite, String>) {
@@ -177,6 +188,7 @@ impl CanvasSpriteSwapAssets {
         self.samples.get(reference).copied()
     }
 
+    #[cfg(any(test, feature = "devtools-probes"))]
     pub(crate) fn binding(&self, reference: &SpriteReference) -> Option<&SpriteAtlasBinding> {
         self.native.as_ref()?.bindings.get(reference)
     }

@@ -2,9 +2,12 @@ use me_ecs::World;
 use me_scene::scene_switch::SceneChangeKind;
 use me_ui_bridge::CanvasRuntime;
 
+#[cfg(any(test, feature = "qa-harness"))]
 pub(crate) mod additive_verification;
+#[cfg(any(test, feature = "qa-harness"))]
 pub(crate) mod async_verification;
 
+#[cfg(any(test, feature = "qa-harness"))]
 pub(crate) fn run_if_requested(args: &[std::ffi::OsString]) -> Option<me_scene::scene_switch::verify::Result> {
     if let Some(flag) = args.iter().position(|arg| arg == "--verify-async-load") {
         return Some((|| {
@@ -46,6 +49,7 @@ pub(crate) fn run_if_requested(args: &[std::ffi::OsString]) -> Option<me_scene::
     })())
 }
 
+#[cfg(any(test, feature = "qa-harness"))]
 fn verify_render(output: &std::path::Path, gpu: &std::sync::Arc<me_gpu::GpuDevice>, include_shared: bool,
     steps: me_scene::scene_switch::verify::render::SwitchSteps) -> me_scene::scene_switch::verify::Result {
     use me_scene::scene_switch::verify::{OUTPOST, render::{self, Frame, GpuMemory}};

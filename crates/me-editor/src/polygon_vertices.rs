@@ -73,7 +73,9 @@ pub(crate) struct InspectorStatus {
     pub can_remove_path: bool,
     pub can_toggle: bool,
     pub active: bool,
+    #[cfg(any(test, feature = "qa-harness"))]
     pub selected: Option<usize>,
+    #[cfg(any(test, feature = "qa-harness"))]
     pub error: Option<VertexError>,
     #[cfg(test)]
     pub locked: Option<&'static str>,
@@ -408,7 +410,9 @@ pub(crate) fn inspector_status(state: &EditorState, app: &App, entity: Entity) -
         can_remove_path,
         can_toggle,
         active,
+        #[cfg(any(test, feature = "qa-harness"))]
         selected,
+        #[cfg(any(test, feature = "qa-harness"))]
         error,
         #[cfg(test)]
         locked,
